@@ -445,5 +445,7 @@ const ChemSpeciesDefinition *chemistry_species_definition(enum SPECIES species);
 int chemistry_species_from_name(const char *name, enum SPECIES *species);
 double chemistry_net_charge(const double *abundance);
 double chemistry_neutral_electron_abundance(const double *abundance);
-void chemistry_explicit_enforce_constraints(double metallicity,
+double chemistry_element_budget(const ChemElementConservationDefinition *element,
+                                const double *initial_per_h);
+void chemistry_explicit_enforce_constraints(const double *initial_per_h,
                                             double *abundance);

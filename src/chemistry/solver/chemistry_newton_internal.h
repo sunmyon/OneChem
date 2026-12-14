@@ -12,7 +12,7 @@
 
 class ChemConservationSystem {
 public:
-  bool build(double metallicity, const double *abundance,
+  bool build(const double *initial_per_h, const double *abundance,
              ChemReactionMode mode = CHEM_REACTION_IMPLICIT);
   bool is_algebraic(enum SPECIES species) const;
   bool project(double *abundance) const;
@@ -36,6 +36,7 @@ private:
       CHEM_MAX_CONSERVATION_CONSTRAINTS *
       CHEM_MAX_CONSERVATION_CONSTRAINTS]{};
   unsigned char is_dependent[N_SP]{};
+  bool fixed_zero[N_SP]{};
 };
 
 /* Frozen physical initial state and bounds for a fixed-rate problem. */
@@ -59,7 +60,7 @@ struct ChemNewtonSystem {
   enum SPECIES solver_species[N_SP];
   int solver_species_count;
   ChemConservationSystem conservation;
-  bool prepare(const ChemEnvironment *environment, const ChemState *state,
+  bool prepare(const ChemState *state,
                const ChemRates *rates, double nH, ChemNewtonReference &reference);
   bool initialize(double nH, double dt, const double *guess, const ChemRates *rates);
   bool build_jacobian(double nH, const double *rhs, const ChemRates *rates,

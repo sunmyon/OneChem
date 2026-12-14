@@ -128,7 +128,21 @@ double chemistry_neutral_electron_abundance(const double *abundance)
   return electron;
 }
 
-void chemistry_explicit_enforce_constraints(double metallicity,
+/* Gas-phase C and O are independent of the metallicity used for dust and
+ * tabulated cooling. Count nuclei in the input, including mixed molecules. */
+double chemistry_element_budget(const ChemElementConservationDefinition *element,
+                                const double *initial_per_h)
+{
+  if(element->element != CHEM_ELEMENT_C && element->element != CHEM_ELEMENT_O)
+    return element->total_per_hydrogen;
+
+  double total = 0.0;
+  for(int j = 0; j < TGCHEM_NUM_ABUNDANCES; ++j)
+    total += species_definitions[j].nuclei[element->element] * initial_per_h[j];
+  return total;
+}
+
+void chemistry_explicit_enforce_constraints(const double *initial_per_h,
                                             double *abundance)
 {
   double element_total[CHEM_ELEMENT_COUNT] = {0.0};
@@ -138,12 +152,7 @@ void chemistry_explicit_enforce_constraints(double metallicity,
   for(size_t index = 0; index < chemistry_element_conservation_count; index++){
     const ChemElementConservationDefinition *element =
         &chemistry_element_conservation[index];
-    double total = XH * element->total_per_hydrogen;
-
-    if(element->metallicity_scaled)
-      total *= metallicity;
-
-    element_total[element->element] = total;
+    element_total[element->element] = XH * chemistry_element_budget(element, initial_per_h);
   }
 
   /* Conservation is a property of the compiled network, not of the chosen

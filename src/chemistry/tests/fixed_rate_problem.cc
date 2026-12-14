@@ -48,6 +48,13 @@ int main(int argc, char **argv)
         element.total_per_hydrogen * XH *
         (element.metallicity_scaled ? environment.metallicity : 1.);
   }
+#ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
+  // Deliberately independent of the dust metallicity. CO2 carries two O nuclei.
+  initial.abund[sCI] = 1.e-8 * XH;
+  initial.abund[sOI] = 2.e-8 * XH;
+  initial.abund[sCO] = 2.e-9 * XH;
+  initial.abund[sCO2] = 4.e-9 * XH;
+#endif
   initial.abund[sHII] = 1.e-4 * XH;
   initial.abund[sH2I] = 1.e-3 * XH;
   initial.abund[sHM] = 1.e-20 * XH;
@@ -70,7 +77,7 @@ int main(int argc, char **argv)
     cell.abund[dominant] = static_cast<float>(XHe - cell.abund[minor] - cell.abund[trace]);
     for(double &value : cell.abund)
       value /= XH;
-    CHECK(conservation.build(environment.metallicity, cell.abund));
+    CHECK(conservation.build(cell.abund, cell.abund));
     CHECK(conservation.project(cell.abund));
     CHECK(conservation.dependent(dominant));
     CHECK(cell.abund[minor] == 1.e-9f / XH && cell.abund[trace] == 1.e-10f / XH);
@@ -115,7 +122,7 @@ int main(int argc, char **argv)
     for(double &value : cell.abund)
       value /= XH;
     ChemConservationSystem constraints;
-    CHECK(constraints.build(environment.metallicity, cell.abund, CHEM_REACTION_EXPLICIT));
+    CHECK(constraints.build(cell.abund, cell.abund, CHEM_REACTION_EXPLICIT));
     double delta[N_SP] = {};
     delta[sHII] = change;
     delta[sH2I] = 1.e-5;
@@ -141,7 +148,7 @@ int main(int argc, char **argv)
       value /= XH;
     cell.abund[sCO2] = 4.5e-24;
     ChemConservationSystem constraints;
-    CHECK(constraints.build(environment.metallicity, cell.abund, CHEM_REACTION_EXPLICIT));
+    CHECK(constraints.build(cell.abund, cell.abund, CHEM_REACTION_EXPLICIT));
     double delta[N_SP] = {};
     delta[sCO2] = -3.4e-23;
     delta[sHII] = 0.02;
@@ -241,6 +248,15 @@ int main(int argc, char **argv)
   CHECK(solver.solve(problem, options, first, work1, scratch) == CHEMISTRY_STATUS_OK);
   CHECK(solver.solve(problem, options, second, work2, scratch) == CHEMISTRY_STATUS_OK);
   CHECK(std::memcmp(first.abund, second.abund, sizeof(first.abund)) == 0);
+#ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
+  for(auto element : {CHEM_ELEMENT_C, CHEM_ELEMENT_O}) {
+    double total = 0.;
+    for(int j = 0; j < N_SP; ++j)
+      total += chemistry_species_definition(static_cast<SPECIES>(j))->nuclei[element] * first.abund[j];
+    const double expected = XH * (element == CHEM_ELEMENT_C ? 1.6e-8 : 3.e-8);
+    CHECK(std::fabs(total - expected) < 1.e-10 * expected);
+  }
+#endif
   CHECK(first.gamma == physical_initial.gamma);
   CHECK(first.utherm_cgs == physical_initial.utherm_cgs);
   CHECK(work1.evaluation.rhoU_dot_chem == work2.evaluation.rhoU_dot_chem);

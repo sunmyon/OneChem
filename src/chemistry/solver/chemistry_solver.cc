@@ -1069,7 +1069,7 @@ static enum SPECIES chemistry_largest_reservoir(
   return largest;
 }
 
-bool ChemConservationSystem::build(double metallicity, const double *abundance,
+bool ChemConservationSystem::build(const double *initial_per_h, const double *abundance,
                                    ChemReactionMode mode) {
   auto *conservation = this;
   *conservation = ChemConservationSystem{};
@@ -1088,15 +1088,19 @@ bool ChemConservationSystem::build(double metallicity, const double *abundance,
           chemistry_largest_reservoir(abundance, element->element, element->reservoirs, element->newton_reservoir_count);
 
       int constraint = conservation->count;
-      double total   = element->total_per_hydrogen;
-
-      if(element->metallicity_scaled)
-        total *= metallicity;
+      const double total = chemistry_element_budget(element, initial_per_h);
 
       add_constraint(dependent, total);
 
       for(int species = 0; species < N_SP; species++)
-        conservation->coefficient[constraint][species] = chemistry_species_definition(static_cast<SPECIES>(species))->nuclei[element->element];
+        {
+          const int nuclei = chemistry_species_definition(static_cast<SPECIES>(species))->nuclei[element->element];
+          conservation->coefficient[constraint][species] = nuclei;
+          // With no nuclei of this element, no nonnegative perturbation of a
+          // carrier is possible. Its abundance is fixed by conservation.
+          if(total == 0.0 && nuclei)
+            fixed_zero[species] = true;
+        }
     }
 
   enum SPECIES charge_dependent  = sELEC;
@@ -1201,7 +1205,7 @@ bool ChemConservationSystem::build(double metallicity, const double *abundance,
 bool ChemConservationSystem::is_algebraic(enum SPECIES species) const {
   const auto *conservation = this;
   return chemistry_species_is_intermediate_equilibrium(static_cast<SPECIES>(species)) ||
-         conservation->is_dependent[species];
+         conservation->is_dependent[species] || fixed_zero[species];
 }
 
 bool ChemConservationSystem::project(double *abundance) const {
@@ -1515,11 +1519,11 @@ void chemistry::ExplicitSolver::update_species(enum SPECIES species, double nH, 
  * Conservation reservoirs and equilibrium intermediates are algebraic, so
  * they are eliminated from the matrix and reconstructed after the solve. */
 int chemistry::ExplicitSolver::update_simultaneously(
-    double nH, double metallicity, double dt, double *abundance,
+    double nH, double dt, double *abundance,
     const ChemRates *rates)
 {
   ChemConservationSystem conservation;
-  if(!conservation.build(metallicity, abundance, CHEM_REACTION_EXPLICIT) ||
+  if(!conservation.build(abundance, abundance, CHEM_REACTION_EXPLICIT) ||
      !conservation.update_algebraic(nH, abundance, rates))
     return 0;
 
@@ -1629,7 +1633,7 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
   }
 #else
   if(!update_simultaneously(
-         nH, environment->metallicity, dt, abundance, &work->rates))
+         nH, dt, abundance, &work->rates))
     return CHEMISTRY_STATUS_NOT_CONVERGED;
 #endif
 
@@ -1648,8 +1652,7 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
     for(size_t i = 0; i < intermediate_equilibrium_species_count; i++)
       previous_intermediate_equilibrium[i] = state->abund[intermediate_equilibrium_species[i]];
 
-    chemistry_explicit_enforce_constraints(environment->metallicity,
-                                           state->abund);
+    chemistry_explicit_enforce_constraints(initial_abundance, state->abund);
     for(int species = 0; species < N_SP; species++)
       abundance[species] = state->abund[species] / XH;
     if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
@@ -1778,7 +1781,7 @@ void chemistry_correct_full_implicit_intermediate_guess(
 #endif
 }
 
-bool ChemNewtonSystem::prepare(const ChemEnvironment *environment, const ChemState *state,
+bool ChemNewtonSystem::prepare(const ChemState *state,
     const ChemRates *rates, double nH, ChemNewtonReference &reference_value) {
   auto *problem = this;
   auto *reference = &reference_value;
@@ -1836,10 +1839,7 @@ bool ChemNewtonSystem::prepare(const ChemEnvironment *environment, const ChemSta
     if(element->initialization_upper_bound_factor == 0.0)
       continue;
 
-    double upper_bound = element->total_per_hydrogen;
-
-    if(element->metallicity_scaled)
-      upper_bound *= environment->metallicity;
+    double upper_bound = chemistry_element_budget(element, reference->initial_abundance);
 
     upper_bound *= element->initialization_upper_bound_factor;
     upper_bound = dmax(upper_bound, 1.e-80);
@@ -1866,7 +1866,7 @@ bool ChemNewtonSystem::prepare(const ChemEnvironment *environment, const ChemSta
   /* Select algebraic reservoirs and make the first state consistent. */
   repair_initial_abundances(problem->abundance);
 
-  if(!(&problem->conservation)->build(environment->metallicity, problem->abundance)
+  if(!(&problem->conservation)->build(reference->initial_abundance, problem->abundance)
 #ifdef CHEMISTRY_FULL_IMPLICIT_EQUILIBRIUM_INITIALIZATION
       || !chemistry_initialize_full_implicit_intermediates(
              nH, equilibrium_initialization_electron, problem->abundance, rates,

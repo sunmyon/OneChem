@@ -495,8 +495,7 @@ int chemistry_newton_build_explicit_guess(
   return 1;
 }
 
-int chemistry_newton_reselect_conservation_chart(
-    double metallicity, ChemNewtonSystem *system)
+int chemistry_newton_reselect_conservation_chart(ChemNewtonSystem *system)
 {
   /* Historical note: before compensated summation was applied to the
    * reaction RHS, solver development required a stateful hysteretic recovery
@@ -513,7 +512,7 @@ int chemistry_newton_reselect_conservation_chart(
    * historical hysteretic mechanism is needed if either property regresses.
    */
   ChemConservationSystem replacement;
-  if(!(&replacement)->build(metallicity, system->abundance) ||
+  if(!(&replacement)->build(system->initial_abundance, system->abundance) ||
      replacement.constraint_count() != system->conservation.constraint_count())
     return 0;
 

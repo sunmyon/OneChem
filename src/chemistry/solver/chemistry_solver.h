@@ -62,7 +62,7 @@ public:
 private:
   static void update_species(enum SPECIES species, double nH, double dt, const double *initial_abundance, double *abundance, const ChemRates *rates);
   static int update_simultaneously(
-    double nH, double metallicity, double dt, double *abundance,
+    double nH, double dt, double *abundance,
     const ChemRates *rates);
 };
 #ifdef CHEMISTRY_SAHA

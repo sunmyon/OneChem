@@ -26,8 +26,7 @@ FixedRateProblem::FixedRateProblem(
       hydrogen_density_(XH * nuclei_density_) {
   environment_.run = &run_;
   environment_.global = &global_;
-  valid_ = seed_.prepare(
-      &environment_, &initial_, &rates_, hydrogen_density_, reference_);
+  valid_ = seed_.prepare(&initial_, &rates_, hydrogen_density_, reference_);
 }
 
 void FixedRateProblem::evaluate_rhs(const double *abundance, double *rhs,
@@ -196,8 +195,7 @@ private:
   int run(ChemState *state, ChemWorkspace *work, NewtonScratch &scratch);
   bool prepare_basin();
   bool reselect_chart() {
-    if(!chemistry_newton_reselect_conservation_chart(
-        problem_.environment().metallicity, &system_))
+    if(!chemistry_newton_reselect_conservation_chart(&system_))
       return false;
     reset_after_chart_change(&control_);
     return true;

@@ -36,5 +36,4 @@ int chemistry_newton_build_explicit_guess(
     double *abundance, const double *lower_bound, const double *upper_bound,
     const ChemRates *rates, const ChemConservationSystem *conservation);
 
-int chemistry_newton_reselect_conservation_chart(
-    double metallicity, ChemNewtonSystem *system);
+int chemistry_newton_reselect_conservation_chart(ChemNewtonSystem *system);
