@@ -2,6 +2,7 @@
 
 #include "chemistry_core.h"
 #include "chemistry_types.h"
+#include "reaction_network.h"
 
 #ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
 #define CHEM_MAX_CONSERVATION_CONSTRAINTS 6
@@ -11,7 +12,8 @@
 
 class ChemConservationSystem {
 public:
-  bool build(double metallicity, const double *abundance);
+  bool build(double metallicity, const double *abundance,
+             ChemReactionMode mode = CHEM_REACTION_IMPLICIT);
   bool is_algebraic(enum SPECIES species) const;
   bool project(double *abundance) const;
   bool update_algebraic(double nH, double *abundance, const ChemRates *rates) const;
@@ -23,6 +25,7 @@ public:
   double weight(int row, int species) const noexcept { return coefficient[row][species]; }
   double inverse_entry(int index) const noexcept { return dependent_inverse[index]; }
 private:
+  ChemReactionMode reaction_mode = CHEM_REACTION_IMPLICIT;
   bool invert();
   void add_constraint(SPECIES species, double value);
   int count{};

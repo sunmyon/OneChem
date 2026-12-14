@@ -301,7 +301,8 @@ static int chemistry_newton_repair_coupled_step(
           violation = INFINITY;
           break;
         }
-        double scale = fmax(upper_bound[other], 1.e-30);
+        double scale = isfinite(upper_bound[other]) ?
+            fmax(upper_bound[other], 1.e-30) : 1.0;
         if(candidate[other] < 0.0)
           violation += -candidate[other] / scale;
         else if(!chemistry_species_is_intermediate_equilibrium(static_cast<SPECIES>(other)) &&
@@ -452,6 +453,21 @@ int chemistry_newton_apply_step(
     abundance[species] = trial[species];
   }
   return 1;
+}
+
+int chemistry_explicit_apply_step(
+    double nH, double *abundance, double *step,
+    const ChemRates *rates, const ChemConservationSystem *conservation)
+{
+  // Element and charge conservation set the upper limits for this step.
+  // Newton-specific initialization bounds do not apply to time integration.
+  const double lower_bound[N_SP] = {};
+  double upper_bound[N_SP];
+  for(double &bound : upper_bound)
+    bound = INFINITY;
+  ChemNewtonStepResult result;
+  return chemistry_newton_apply_step(nH, abundance, step, lower_bound,
+                                     upper_bound, rates, conservation, &result);
 }
 
 int chemistry_newton_build_explicit_guess(

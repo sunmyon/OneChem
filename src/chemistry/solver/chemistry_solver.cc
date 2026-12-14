@@ -1,4 +1,5 @@
 #include "fixed_rate_solver.hpp"
+#include "linear_algebra.hpp"
 /* Chemistry implementation split by responsibility. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -1068,9 +1069,11 @@ static enum SPECIES chemistry_largest_reservoir(
   return largest;
 }
 
-bool ChemConservationSystem::build(double metallicity, const double *abundance) {
+bool ChemConservationSystem::build(double metallicity, const double *abundance,
+                                   ChemReactionMode mode) {
   auto *conservation = this;
   *conservation = ChemConservationSystem{};
+  reaction_mode = mode;
 
   for(size_t element_index = 0; element_index < chemistry_element_conservation_count; element_index++)
     {
@@ -1312,7 +1315,7 @@ bool ChemConservationSystem::update_algebraic(double nH, double *abundance, cons
   if(intermediate_equilibrium_species_count == 0) {
     if(!(conservation)->project(abundance))
       return 0;
-    return chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_IMPLICIT, nH, abundance, rates) &&
+    return chemistry_update_intermediate_equilibrium_species(reaction_mode, nH, abundance, rates) &&
            chemistry_abundances_are_nonnegative(abundance);
   }
 
@@ -1340,13 +1343,15 @@ bool ChemConservationSystem::update_algebraic(double nH, double *abundance, cons
       abundance[species] = 0.5 * (previous_dependent[dependent] + target);
     }
 
-    if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_IMPLICIT, nH, abundance, rates))
+    if(!chemistry_update_intermediate_equilibrium_species(reaction_mode, nH, abundance, rates))
       return 0;
 
     if(maximum_change < 1.e-10) {
       if(!(conservation)->project(abundance))
         return 0;
-      if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_IMPLICIT, nH, abundance, rates))
+      if(!chemistry_update_intermediate_equilibrium_species(reaction_mode, nH, abundance, rates))
+        return 0;
+      if(reaction_mode == CHEM_REACTION_EXPLICIT && !project(abundance))
         return 0;
       return chemistry_abundances_are_nonnegative(abundance);
     }
@@ -1501,59 +1506,6 @@ void chemistry::ExplicitSolver::update_species(enum SPECIES species, double nH, 
 }
 #else
 
-int chemistry::ExplicitSolver::update_algebraic_species(
-    double nH, double *abundance, const ChemRates *rates,
-    const ChemConservationSystem *conservation)
-{
-  for(int iteration = 0; iteration < 128; iteration++) {
-    double previous_dependent[CHEM_MAX_CONSERVATION_CONSTRAINTS];
-    for(int dependent = 0; dependent < conservation->constraint_count(); dependent++)
-      previous_dependent[dependent] =
-          abundance[conservation->reservoir(dependent)];
-
-    if(!(conservation)->project(abundance))
-      return 0;
-
-    double maximum_change = 0.0;
-    for(int dependent = 0; dependent < conservation->constraint_count(); dependent++) {
-      enum SPECIES species = conservation->reservoir(dependent);
-      double target = abundance[species];
-      if(target < -1.e-14 * dmax(conservation->constraint_total(dependent), 1.e-30))
-        return 0;
-      target = dmax(target, 0.0);
-      double scale = dmax(dmax(fabs(previous_dependent[dependent]),
-                               fabs(target)), 1.e-30);
-      maximum_change = dmax(maximum_change,
-                            fabs(target - previous_dependent[dependent]) /
-                                scale);
-      abundance[species] =
-          0.5 * (previous_dependent[dependent] + target);
-    }
-
-    if(!chemistry_update_intermediate_equilibrium_species(
-            CHEM_REACTION_EXPLICIT, nH, abundance, rates))
-      return 0;
-
-    if(maximum_change < 1.e-10) {
-      if(!(conservation)->project(abundance))
-        return 0;
-      for(int dependent = 0; dependent < conservation->constraint_count(); dependent++) {
-        enum SPECIES species = conservation->reservoir(dependent);
-        if(abundance[species] < -1.e-14 *
-               dmax(conservation->constraint_total(dependent), 1.e-30))
-          return 0;
-        abundance[species] = dmax(abundance[species], 0.0);
-      }
-      if(!chemistry_update_intermediate_equilibrium_species(
-             CHEM_REACTION_EXPLICIT, nH, abundance, rates))
-        return 0;
-      return (conservation)->project(abundance);
-    }
-  }
-
-  return 0;
-}
-
 /* One linearly implicit Euler step.  All reaction rates and derivatives are
  * evaluated at the same old state, then the coupled species correction is
  * obtained from one dense solve:
@@ -1567,9 +1519,8 @@ int chemistry::ExplicitSolver::update_simultaneously(
     const ChemRates *rates)
 {
   ChemConservationSystem conservation;
-  if(!(&conservation)->build(metallicity, abundance) ||
-     !update_algebraic_species(
-         nH, abundance, rates, &conservation))
+  if(!conservation.build(metallicity, abundance, CHEM_REACTION_EXPLICIT) ||
+     !conservation.update_algebraic(nH, abundance, rates))
     return 0;
 
   enum SPECIES solver_species[N_SP];
@@ -1592,8 +1543,6 @@ int chemistry::ExplicitSolver::update_simultaneously(
   double matrix[N_SP * N_SP];
   double correction[N_SP];
   int pivots[N_SP];
-  int one = 1;
-  int info;
   for(int column = 0; column < solver_species_count; column++) {
     enum SPECIES column_species = solver_species[column];
     for(int row = 0; row < solver_species_count; row++) {
@@ -1606,46 +1555,36 @@ int chemistry::ExplicitSolver::update_simultaneously(
   for(int row = 0; row < solver_species_count; row++)
     correction[row] = dt * reaction_rhs[solver_species[row]];
 
-  dgesv_(&solver_species_count, &one, matrix, &solver_species_count, pivots,
-         correction, &solver_species_count, &info);
-  if(info != 0)
+  if(numerics::LapackDense::solve(solver_species_count, matrix, pivots, correction))
     return 0;
 
-  /* Do not let an under-resolved trace species reduce the complete network
-   * step to machine zero. Keep an already negligible positive abundance when
-   * its linear correction crosses the positivity boundary; finite reservoirs
-   * still participate in the common line search below. */
-  for(int row = 0; row < solver_species_count; row++) {
-    enum SPECIES species = solver_species[row];
-    if(abundance[species] < 1.e-30 &&
-       correction[row] < -abundance[species])
-      correction[row] = 0.0;
+  /* A solve accurate for the major species can still give a spurious
+   * negative trace abundance. Refine the linear solution once using the
+   * existing LU factors before applying component-wise bounds. */
+  for(int row = 0; row < solver_species_count; ++row) {
+    if(correction[row] >= -abundance[solver_species[row]])
+      continue;
+
+    double residual[N_SP];
+    for(int i = 0; i < solver_species_count; ++i) {
+      const auto species = solver_species[i];
+      residual[i] = dt * reaction_rhs[species] - correction[i];
+      for(int j = 0; j < solver_species_count; ++j)
+        residual[i] += dt * rhs_jacobian[solver_species[j]][species] * correction[j];
+    }
+    if(numerics::LapackDense::solve_factored(solver_species_count, matrix, pivots, residual))
+      return 0;
+    for(int i = 0; i < solver_species_count; ++i)
+      correction[i] += residual[i];
+    break;
   }
 
-  /* A single coupled solve can overshoot a positivity boundary.  Shorten the
-   * complete vector step, preserving its direction and simultaneous nature,
-   * until both evolved and reconstructed algebraic abundances are valid. */
-  for(int line_search = 0; line_search < 48; line_search++) {
-    double fraction = ldexp(1.0, -line_search);
-    double trial[N_SP];
-    memcpy(trial, abundance, sizeof(trial));
-    int valid = 1;
-    for(int row = 0; row < solver_species_count; row++) {
-      enum SPECIES species = solver_species[row];
-      trial[species] += fraction * correction[row];
-      if(!isfinite(trial[species]) || trial[species] < 0.0) {
-        valid = 0;
-        break;
-      }
-    }
-    if(valid && update_algebraic_species(
-                    nH, trial, rates, &conservation)) {
-      memcpy(abundance, trial, sizeof(trial));
-      return 1;
-    }
-  }
-
-  return 0;
+  // The driver advances by dt. A common line search would slow down
+  // unrelated reactions without reducing the elapsed physical time.
+  double step[N_SP] = {};
+  for(int row = 0; row < solver_species_count; ++row)
+    step[solver_species[row]] = correction[row];
+  return chemistry_explicit_apply_step(nH, abundance, step, rates, &conservation);
 }
 #endif
 

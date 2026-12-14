@@ -2,6 +2,7 @@
 #include "chemistry_model.hpp"
 #include "solver/fixed_rate_solver.hpp"
 #include "solver/chemistry_solver.h"
+#include "solver/chemistry_newton_control.h"
 #include "chemistry_core.h"
 #include "reaction_network/reaction_rates.h"
 #include "cooling/chemistry_cooling.h"
@@ -56,14 +57,101 @@ int main(int argc, char **argv)
   initial.gamma = chemistry_gamma_from_abundances(initial.abund, temperature);
   initial.utherm_cgs = temperature * BOLTZMANN /
       ((initial.gamma - 1.) * PROTONMASS * chemistry_molecular_weight(initial.abund));
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  // Float storage can round the dominant stage up to the entire He budget.
+  // Change the dominant stage between builds and preserve both trace stages.
+  const SPECIES helium[] = {sHeI, sHeII, sHeIII};
+  ChemConservationSystem conservation;
+  for(int i = 0; i < 3; ++i) {
+    auto cell = initial;
+    const auto dominant = helium[i], minor = helium[(i + 1) % 3], trace = helium[(i + 2) % 3];
+    cell.abund[minor] = 1.e-9f;
+    cell.abund[trace] = 1.e-10f;
+    cell.abund[dominant] = static_cast<float>(XHe - cell.abund[minor] - cell.abund[trace]);
+    for(double &value : cell.abund)
+      value /= XH;
+    CHECK(conservation.build(environment.metallicity, cell.abund));
+    CHECK(conservation.project(cell.abund));
+    CHECK(conservation.dependent(dominant));
+    CHECK(cell.abund[minor] == 1.e-9f / XH && cell.abund[trace] == 1.e-10f / XH);
+    CHECK(std::fabs(cell.abund[sHeI] + cell.abund[sHeII] + cell.abund[sHeIII] - XHe / XH) < 1.e-14);
+    CHECK(std::fabs(chemistry_net_charge(cell.abund)) < 1.e-14);
+  }
+#endif
   ChemWorkspace prepared{};
   prepared.thermodynamics.temperature = temperature;
   ChemStepData step{};
+#ifdef IONIZING_PHOTON
+  // Strong irradiation must preserve both input rates even when k22 * dt > 1.
+  auto irradiated = environment;
+  irradiated.photoionization_rate_HI = 1.e-3;
+  irradiated.photoheating_rate_HI = 5.e-15;
+  chemistry::Driver::prepare_cell(irradiated, initial, temperature, dt, step);
+  CHECK(step.k22 == irradiated.photoionization_rate_HI);
+  CHECK(step.piHI == irradiated.photoheating_rate_HI);
+#endif
   chemistry::Driver::prepare_cell(environment, initial, temperature, dt, step);
   chemistry::ReactionRateEvaluator evaluator(environment, initial, prepared);
   evaluator.evaluate(step);
   evaluator.evaluate_timescale();
   const auto first_rates = prepared.rates;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  // A rounded-down HeIII must not inflate trace HeII in the Newton seed.
+  auto ionized = initial;
+  ionized.abund[sHeI] = 2.e-9f;
+  ionized.abund[sHeII] = 1.e-10f;
+  ionized.abund[sHeIII] = static_cast<float>(XHe - ionized.abund[sHeI] - ionized.abund[sHeII]);
+  ionized.abund[sELEC] += ionized.abund[sHeII] + 2. * ionized.abund[sHeIII];
+  const chemistry::FixedRateProblem ionized_problem(
+      environment, step, ionized, first_rates, temperature, dt);
+  CHECK(ionized_problem.valid());
+  CHECK(ionized_problem.seed().abundance[sHeII] == ionized.abund[sHeII] / XH);
+#endif
+  // Force a negative HII and then a negative reconstructed HI. Neither
+  // violation may shorten an admissible H2 update over the same interval.
+  const double hii_changes[] = {-2. * initial.abund[sHII] / XH, 1.25};
+  for(double change : hii_changes) {
+    auto cell = initial;
+    for(double &value : cell.abund)
+      value /= XH;
+    ChemConservationSystem constraints;
+    CHECK(constraints.build(environment.metallicity, cell.abund, CHEM_REACTION_EXPLICIT));
+    double delta[N_SP] = {};
+    delta[sHII] = change;
+    delta[sH2I] = 1.e-5;
+    const double expected_h2 = cell.abund[sH2I] + delta[sH2I];
+    CHECK(chemistry_explicit_apply_step(1.e3, cell.abund, delta, &first_rates, &constraints));
+    CHECK(cell.abund[sH2I] == expected_h2);
+    CHECK(delta[sHII] * change > 0. && std::fabs(delta[sHII]) < std::fabs(change));
+    for(double value : cell.abund)
+      CHECK(std::isfinite(value) && value >= 0.);
+    CHECK(std::fabs(chemistry_net_charge(cell.abund)) < 1.e-12);
+    for(int row = 0; row < constraints.constraint_count(); ++row) {
+      double total = 0.;
+      for(int species = 0; species < N_SP; ++species)
+        total += constraints.weight(row, species) * cell.abund[species];
+      CHECK(std::fabs(total - constraints.constraint_total(row)) < 1.e-12);
+    }
+  }
+#ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
+  // A trace CO2 overshoot must leave the hydrogen ionization step intact.
+  {
+    auto cell = initial;
+    for(double &value : cell.abund)
+      value /= XH;
+    cell.abund[sCO2] = 4.5e-24;
+    ChemConservationSystem constraints;
+    CHECK(constraints.build(environment.metallicity, cell.abund, CHEM_REACTION_EXPLICIT));
+    double delta[N_SP] = {};
+    delta[sCO2] = -3.4e-23;
+    delta[sHII] = 0.02;
+    const double expected_hii = cell.abund[sHII] + delta[sHII];
+    CHECK(chemistry_explicit_apply_step(1.e3, cell.abund, delta, &first_rates, &constraints));
+    CHECK(cell.abund[sHII] == expected_hii);
+    CHECK(cell.abund[sCO2] >= 0. && cell.abund[sCO2] < 4.5e-24);
+    CHECK(std::fabs(chemistry_net_charge(cell.abund)) < 1.e-12);
+  }
+#endif
   // Both selectable explicit update orders must preserve a physical state.
   auto explicit_state = initial;
   auto explicit_workspace = prepared;

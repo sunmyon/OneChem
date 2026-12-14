@@ -29,7 +29,7 @@ static void impose_fixed_temperature(ChemState &state, double temperature) {
 
 
 void chemistry::Driver::prepare_cell(const ChemEnvironment &env, const ChemState &initial,
-                                     double initial_temperature, double duration_s,
+                                     double initial_temperature, double /*duration_s*/,
                                      ChemStepData &output) {
   const auto *environment = &env;
   const auto *initial_state = &initial;
@@ -73,19 +73,6 @@ void chemistry::Driver::prepare_cell(const ChemEnvironment &env, const ChemState
     step->photoionization_rate_O[stage] =
         environment->photoionization_rate_O[stage];
     step->photoheating_rate_O[stage] = environment->photoheating_rate_O[stage];
-  }
-#endif
-
-#ifdef IONIZING_PHOTON
-  const double recombination_rate = 2.6e-13;
-  const double neutral_fraction_limit = 1.e-3;
-  const double neutral_fraction_eq = recombination_rate * XH * n_nuclei /
-                                     (step->k22 + 1.e-300);
-
-  if(step->k22 * duration_s > 1.0 && neutral_fraction_eq < neutral_fraction_limit) {
-    const double factor = neutral_fraction_eq / neutral_fraction_limit;
-    step->k22 *= factor;
-    step->piHI *= factor;
   }
 #endif
 }

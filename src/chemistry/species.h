@@ -153,18 +153,19 @@
   CHEM_HYDROGEN_RANDOM_H2_PLUS(X)
 
 #ifdef CHEMISTRY_SPECIES_HELIUM
+/* Reconstruct the dominant He stage to avoid losing trace abundances
+ * to cancellation after single-precision storage. */
 #define CHEM_HELIUM_RESERVOIRS(X) \
-  X(HeI) \
-  X(HeII)
-#define CHEM_HELIUM_RANDOM_PARTITION(X) \
   X(HeI) \
   X(HeII) \
   X(HeIII)
+#define CHEM_HELIUM_RANDOM_PARTITION(X) CHEM_HELIUM_RESERVOIRS(X)
 #define CHEM_ELEMENT_CONSERVATION_HELIUM(X) \
-  X(CHEM_ELEMENT_HE, XHe / XH, 0, 0.0, helium_reservoirs, 1, \
+  X(CHEM_ELEMENT_HE, XHe / XH, 0, 0.0, helium_reservoirs, \
+    sizeof(helium_reservoirs) / sizeof(helium_reservoirs[0]), \
     helium_random_partition, \
     sizeof(helium_random_partition) / sizeof(helium_random_partition[0]), \
-    CHEM_INITIAL_NORMALIZATION_EXCESS_ONLY, sHeII)
+    CHEM_INITIAL_NORMALIZATION_EXCESS_ONLY, sHeIII)
 /* Preserve caller-provided helium fractions.  Electron-scaled seeds for
  * vanishing HeII or HeIII inject positive charge and create electron spikes. */
 #define CHEM_SPECIES_INITIALIZATION_HELIUM(X) \

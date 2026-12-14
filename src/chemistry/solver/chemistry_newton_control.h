@@ -21,6 +21,10 @@ double chemistry_newton_material_step_norm(
 int chemistry_newton_normalize_current_state(
     double *abundance, const double *upper_bound);
 
+int chemistry_explicit_apply_step(
+    double nH, double *abundance, double *step,
+    const ChemRates *rates, const ChemConservationSystem *conservation);
+
 int chemistry_newton_apply_step(
     double nH, double *abundance, double *step,
     const double *lower_bound, const double *upper_bound,

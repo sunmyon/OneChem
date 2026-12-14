@@ -54,7 +54,6 @@ private:
 #endif
 
 #ifdef __cplusplus
-class ChemConservationSystem;
 namespace chemistry {
 class ExplicitSolver final {
 public:
@@ -62,9 +61,6 @@ public:
             ChemState &state, ChemWorkspace &workspace, double dt) const;
 private:
   static void update_species(enum SPECIES species, double nH, double dt, const double *initial_abundance, double *abundance, const ChemRates *rates);
-  static int update_algebraic_species(
-    double nH, double *abundance, const ChemRates *rates,
-    const ChemConservationSystem *conservation);
   static int update_simultaneously(
     double nH, double metallicity, double dt, double *abundance,
     const ChemRates *rates);
