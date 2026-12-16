@@ -13,7 +13,8 @@
 class ChemConservationSystem {
 public:
   bool build(const double *initial_per_h, const double *abundance,
-             ChemReactionMode mode = CHEM_REACTION_IMPLICIT);
+             ChemReactionMode mode,
+             ChemistryComposition composition);
   bool is_algebraic(enum SPECIES species) const;
   bool project(double *abundance) const;
   bool update_algebraic(double nH, double *abundance, const ChemRates *rates) const;
@@ -60,8 +61,10 @@ struct ChemNewtonSystem {
   enum SPECIES solver_species[N_SP];
   int solver_species_count;
   ChemConservationSystem conservation;
+  ChemistryComposition composition;
   bool prepare(const ChemState *state,
-               const ChemRates *rates, double nH, ChemNewtonReference &reference);
+               const ChemRates *rates, double nH, ChemNewtonReference &reference,
+               ChemistryComposition composition);
   bool initialize(double nH, double dt, const double *guess, const ChemRates *rates);
   bool build_jacobian(double nH, const double *rhs, const ChemRates *rates,
                       int rebuild, int *force_numerical, double jacobian[N_SP][N_SP]) const;

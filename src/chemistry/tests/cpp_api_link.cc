@@ -99,10 +99,17 @@ int main(int argc, char **argv)
   ChemWorkspace workspace{};
   ChemistryStepContext step{};
   CHECK(chemistry::Driver::prepare(global, step) == CHEMISTRY_STATUS_OK);
+  const auto defaults = chemistry_default_composition(0.);
   ChemistryCellEnvironment cell{};
   cell.density_cgs = 1.e-21;
   double abundances[TGCHEM_NUM_ABUNDANCES]{};
-  abundances[sHI] = XH;
+  abundances[sHI] = defaults.H_number_fraction;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  abundances[sHeI] = defaults.He_number_fraction;
+#endif
+#ifdef CHEMISTRY_SPECIES_DEUTERIUM
+  abundances[sDI] = defaults.D_number_fraction;
+#endif
   ChemistryState state{};
   state.abundances = abundances;
   state.abundance_count = TGCHEM_NUM_ABUNDANCES;
@@ -114,6 +121,11 @@ int main(int argc, char **argv)
   CHECK(driver.advance(*model.model, step, workspace, cell, 0., options, state, result)
         == CHEMISTRY_STATUS_OK);
   CHECK(std::isfinite(state.specific_thermal_energy_cgs));
+  CHECK(result.composition_mode == CHEMISTRY_COMPOSITION_DEFAULT);
+  CHECK(result.composition.H_number_fraction == defaults.H_number_fraction);
+  CHECK(result.composition.He_number_fraction == defaults.He_number_fraction);
+  CHECK(result.composition.C_number_fraction == 0.);
+  CHECK(result.composition.O_number_fraction == 0.);
   cell.density_cgs = -1.;
   const double saved_energy = state.specific_thermal_energy_cgs;
   CHECK(driver.advance(*model.model, step, workspace, cell, 1., options, state, result)

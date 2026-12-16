@@ -13,7 +13,6 @@
 #define PLANCK 6.6262e-27
 #define PROTONMASS 1.6726e-24
 #define ELECTRONMASS 9.10953e-28
-#define HYDROGEN_MASSFRAC 0.76
 #define MAX_REAL_NUMBER 1.e30
 
 #define HUBBLE 3.2407789e-18
@@ -23,7 +22,5 @@
 #define OMEGABARYON 0.04825
 #define H_PARAM 1.0
 
-#define A_C_sun 3.16e-4
-#define A_O_sun 5.75e-4
 
 #endif

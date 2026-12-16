@@ -71,4 +71,4 @@ if grep -R -n -E 'open_chemistry_table\([^,()]+\)' . \
   exit 1
 fi
 
-echo "run tables and diagnostics have explicit owners; composition is immutable ABI metadata"
+echo "run tables and diagnostics have explicit owners; composition has no mutable process-wide state"

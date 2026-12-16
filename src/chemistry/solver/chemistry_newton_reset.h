@@ -52,14 +52,14 @@ typedef enum {
 } ChemNewtonResetIndex;
 
 void chemistry_newton_apply_deterministic_reset(ChemNewtonResetIndex reset,
-                                                double metallicity,
+                                                const ChemistryComposition &composition,
                                                 const double *initial_abundance,
                                                 double *abundance);
 
 uint64_t chemistry_newton_random_seed(double nH, double temperature, double dt);
 
 int chemistry_find_random_newton_guess(
-    double nH, double metallicity, const double *initial_abundance,
+    double nH, const ChemistryComposition &composition, const double *initial_abundance,
     double *abundance, const ChemRates *rates,
     const ChemConservationSystem *conservation, uint64_t *random_state,
     int *iteration, int max_iterations, int *random_attempt_count);

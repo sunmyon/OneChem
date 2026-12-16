@@ -24,6 +24,13 @@ int main(int argc,char **argv) {
   for(size_t i=0;i<local.size();++i) {
     auto &w=local[i]; w={};
     w.environment.density_cgs=1e-20; w.environment.metallicity=0;
+#if ONECHEM_MODE == 1
+    w.environment.composition.H_number_fraction=.70+.01*i;
+    w.environment.composition.He_number_fraction=.073-.002*i;
+    w.environment.composition.D_number_fraction=1.e-5*(i+1);
+    w.environment.composition.C_number_fraction=2.e-8;
+    w.environment.composition.O_number_fraction=3.e-8;
+#endif
     std::memcpy(w.abundance,cell.abundance,sizeof(w.abundance));
     w.internal_energy_cgs=1e11; w.gamma=cell.gamma; w.duration_s=1e3;
     w.id=(1ULL<<40)+rank*100+i;
@@ -34,6 +41,15 @@ int main(int argc,char **argv) {
   assert(local.size()==balanced.size());
   for(size_t i=0;i<local.size();++i) {
     assert(local[i].id==balanced[i].id);
+    assert(local[i].result.composition_mode==ONECHEM_MODE);
+    assert(balanced[i].result.composition_mode==ONECHEM_MODE);
+#if ONECHEM_MODE == 1
+    assert(std::fabs(local[i].result.composition.H_number_fraction-(.70+.01*i))<1.e-13);
+    assert(std::fabs(balanced[i].result.composition.He_number_fraction-(.073-.002*i))<1.e-13);
+    assert(std::fabs(balanced[i].result.composition.D_number_fraction-1.e-5*(i+1))<1.e-15);
+    assert(local[i].result.composition.C_number_fraction==2.e-8);
+    assert(balanced[i].result.composition.O_number_fraction==3.e-8);
+#endif
     assert(local[i].internal_energy_cgs==balanced[i].internal_energy_cgs);
     assert(local[i].gamma==balanced[i].gamma);
     for(int j=0;j<TGCHEM_NUM_ABUNDANCES;++j) assert(local[i].abundance[j]==balanced[i].abundance[j]);

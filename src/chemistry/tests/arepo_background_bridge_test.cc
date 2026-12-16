@@ -1,6 +1,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "adapters/host_options.h"
+
 extern "C" {
 #include "allvars.h"
 }
@@ -26,10 +28,10 @@ double measure_time(void) { return 0.; }
 double second(void) { return 0.; }
 double timediff(double a, double b) { return b-a; }
 void mpi_printf(const char *format, ...) { (void)format; }
-double chemistry_temperature(const double *a, double g, double u) {
+double chemistry_temperature(const double *a, double g, double u, double) {
   (void)a; (void)g; return u;
 }
-double chemistry_molecular_weight(const double *a) { (void)a; return 1.; }
+double chemistry_molecular_weight(const double *a, double) { (void)a; return 1.; }
 extern "C" void cooling_only(void);
 #ifdef CHEM_BALANCE
 size_t FreeBytes(void) { return 1024*1024; }
@@ -72,6 +74,7 @@ ChemistryStatus chemistry::Driver::advance(const Model &model, const ChemistrySt
   auto *result = &result_output;
 
   assert(step && options);
+  assert(cell->composition_mode == ONECHEM_MODE);
   assert(cell->density_cgs == 160. && dt == 3.);
 #if defined(METAL_ADVECTION_SC) && !defined(CONSTANT_METALLICITY)
   assert(fabs(cell->metallicity - 0.25) < 1.e-13);

@@ -13,7 +13,7 @@ its species configuration and `chemistry_composition.h`.
 - `SphP[i].Utherm` remains in AREPO units; the adapter converts it to and from
   CGS specific energy.
 
-The adapter copies abundances without multiplying or dividing by `XH`.
+The adapter copies stored abundances in units of rho/mp.
 Hydrogen-relative values used by reaction kernels are a chemistry-internal
 representation and never cross the host boundary.
 

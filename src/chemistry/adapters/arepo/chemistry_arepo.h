@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../host_options.h"
+
 #include "../../include/chemistry/chemistry.h"
 
 #ifdef __cplusplus

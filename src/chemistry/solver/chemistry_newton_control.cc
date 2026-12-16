@@ -512,7 +512,8 @@ int chemistry_newton_reselect_conservation_chart(ChemNewtonSystem *system)
    * historical hysteretic mechanism is needed if either property regresses.
    */
   ChemConservationSystem replacement;
-  if(!(&replacement)->build(system->initial_abundance, system->abundance) ||
+  if(!(&replacement)->build(system->initial_abundance, system->abundance,
+                            CHEM_REACTION_IMPLICIT, system->composition) ||
      replacement.constraint_count() != system->conservation.constraint_count())
     return 0;
 

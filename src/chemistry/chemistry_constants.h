@@ -43,17 +43,6 @@
 #define MAX_REAL_NUMBER 1.e30
 #endif
 
-#ifdef CHEMISTRY_METALLICITY
-#define Y_C_sun 0.927e-4
-#define Y_O_sun 3.568e-4
-#define A_C_sun 3.16e-4
-#define A_O_sun 5.75e-4
-#define A_Mg_sun 3.47e-5
-#define A_Si_sun 3.31e-5
-#define A_Fe_sun 3.31e-5
-#define Zmet_sun 0.0153
-#endif
-
 static inline double dmax(double left, double right)
 {
   return left > right ? left : right;

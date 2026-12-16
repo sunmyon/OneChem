@@ -14,21 +14,21 @@
 #include "thermodynamics.h"
 
 
-double chemistry_temperature(const double *abund, double gamma, double utherm_cgs)
+double chemistry_temperature(const double *abund, double gamma, double utherm_cgs, double helium)
 {
-  double molecular_weight = chemistry_molecular_weight(abund);
+  double molecular_weight = chemistry_molecular_weight(abund, helium);
   double egyspec_to_temp  = (gamma-1.0)/BOLTZMANN * PROTONMASS * molecular_weight;
 
   return utherm_cgs * egyspec_to_temp;
 }
 
-double chemistry_gamma_from_abundances(const double *abund, double T_gas)
+double chemistry_gamma_from_abundances(const double *abund, double T_gas, double helium)
 {
   double n_H= abund[sHI] + abund[sHII] + abund[sHM] + 2*abund[sH2I];
 
   double y_HI   = abund[sHI]   /n_H;
   double y_HII  = abund[sHII]  /n_H;
-  double y_He   = XHe;
+  double y_He   = helium;
 
   double y_HM   = abund[sHM]   /n_H;
   double y_H2   = abund[sH2I]  /n_H;
@@ -71,12 +71,7 @@ double chemistry_gamma_from_abundances(const double *abund, double T_gas)
   return gamma;
 }
 
-double compute_gamma_from_abund(const double *abund, double T_gas)
-{
-  return chemistry_gamma_from_abundances(abund, T_gas);
-}
-
-double chemistry_molecular_weight(const double *abund){
+double chemistry_molecular_weight(const double *abund, double helium){
   double sum_fraction = 0.0;
   for(int species = 0; species < sSTORED_END; species++)
     sum_fraction += abund[species];
@@ -84,7 +79,7 @@ double chemistry_molecular_weight(const double *abund){
   /* Without an evolved He network, helium remains a fixed neutral particle
    * reservoir and therefore is not represented in abund[]. */
 #ifndef CHEMISTRY_SPECIES_HELIUM
-  sum_fraction += XHe;
+  sum_fraction += helium;
 #endif
 
   return 1.0 / sum_fraction;
@@ -112,9 +107,9 @@ double get_core_radius(double rho_cgs, double T_gas){
   return chemistry_jeans_radius(rho_cgs, T_gas, 1.2);
 }
 
-void update_thermodynamic_state(const ChemState *state, ChemThermodynamicState *thermodynamics)
+void update_thermodynamic_state(const ChemState *state, ChemThermodynamicState *thermodynamics, double helium)
 {
-  thermodynamics->molecular_weight = chemistry_molecular_weight(state->abund);
+  thermodynamics->molecular_weight = chemistry_molecular_weight(state->abund, helium);
   thermodynamics->temperature = state->utherm_cgs * (state->gamma - 1.0) *
       PROTONMASS * thermodynamics->molecular_weight / BOLTZMANN;
 }

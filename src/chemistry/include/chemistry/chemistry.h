@@ -20,7 +20,13 @@
  * Failure leaves the caller's abundance array unchanged. */
 #ifdef __cplusplus
 ChemistryStatus chemistry_normalize_abundances(double *abundance, size_t count,
-                                               double metallicity);
+                                               const ChemistryComposition &composition);
+/* Original single-metallicity entry point for DEFAULT callers. */
+inline ChemistryStatus chemistry_normalize_abundances(double *abundance, size_t count,
+                                                      double metallicity)
+{
+  return chemistry_normalize_abundances(abundance, count, chemistry_default_composition(metallicity));
+}
 #endif
 
 #endif

@@ -30,7 +30,7 @@
 
 #define CHEMISTRY_NEWTON_TRACE_ABUNDANCE 1.e-12
 
-static void repair_initial_abundances(double *abundance);
+static void repair_initial_abundances(double *abundance, ChemistryComposition composition);
 
 extern "C" int dgesv_(int *n, int *nrhs, double *a, int *lda, int *ipiv, double *b, int *ldb, int *info);
 /* Fixed-rate Newton factorization now lives in solver/linear_algebra.cc.
@@ -186,7 +186,7 @@ ChemistryStatus chemistry::EnergySolver::solve(const ChemEnvironment &env, const
   T_new = T_old;
 
 #ifdef IONIZING_PHOTON
-  double nH = XH * rho_gas / PROTONMASS;
+  double nH = environment->composition.H_number_fraction * rho_gas / PROTONMASS;
   double k2 = 2.6e-13;
   double x_neut_eq = MAX_REAL_NUMBER;
   if(step->k22 > 0.)
@@ -610,12 +610,13 @@ double chemistry::EnergySolver::evaluate_residual(const EnergyInput &problem, Ch
     return 1.0;
   }
 
-  double T_gamma = chemistry_temperature(state_trial.abund, state_trial.gamma, state_trial.utherm_cgs);
+  const double helium = environment->composition.He_number_fraction;
+  double T_gamma = chemistry_temperature(state_trial.abund, state_trial.gamma, state_trial.utherm_cgs, helium);
   state_trial.gamma =
-      chemistry_gamma_from_abundances(state_trial.abund, T_gamma);
+      chemistry_gamma_from_abundances(state_trial.abund, T_gamma, helium);
 
   double gamma_new = state_trial.gamma;
-  double xmu_new = chemistry_molecular_weight(state_trial.abund);
+  double xmu_new = chemistry_molecular_weight(state_trial.abund, helium);
 
   *e_new = BOLTZMANN * T_gas_new/( (gamma_new - 1.0)*xmu_new*PROTONMASS );
   double de  = (work_trial.evaluation.rhoU_dot_chem + work_trial.evaluation.rhoU_dot_rad)/environment->rho_cgs * dt;
@@ -1070,7 +1071,7 @@ static enum SPECIES chemistry_largest_reservoir(
 }
 
 bool ChemConservationSystem::build(const double *initial_per_h, const double *abundance,
-                                   ChemReactionMode mode) {
+                                   ChemReactionMode mode, ChemistryComposition composition) {
   auto *conservation = this;
   *conservation = ChemConservationSystem{};
   reaction_mode = mode;
@@ -1088,7 +1089,7 @@ bool ChemConservationSystem::build(const double *initial_per_h, const double *ab
           chemistry_largest_reservoir(abundance, element->element, element->reservoirs, element->newton_reservoir_count);
 
       int constraint = conservation->count;
-      const double total = chemistry_element_budget(element, initial_per_h);
+      const double total = chemistry_element_budget(element, initial_per_h, composition);
 
       add_constraint(dependent, total);
 
@@ -1520,10 +1521,10 @@ void chemistry::ExplicitSolver::update_species(enum SPECIES species, double nH, 
  * they are eliminated from the matrix and reconstructed after the solve. */
 int chemistry::ExplicitSolver::update_simultaneously(
     double nH, double dt, double *abundance,
-    const ChemRates *rates)
+    const ChemRates *rates, ChemistryComposition composition)
 {
   ChemConservationSystem conservation;
-  if(!conservation.build(abundance, abundance, CHEM_REACTION_EXPLICIT) ||
+  if(!conservation.build(abundance, abundance, CHEM_REACTION_EXPLICIT, composition) ||
      !conservation.update_algebraic(nH, abundance, rates))
     return 0;
 
@@ -1599,7 +1600,8 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
   const auto *step = &cell_step;
   auto *state = &input;
   auto *work = &output;
-  const double nH = XH * environment->rho_cgs / PROTONMASS;
+  const double xh = environment->composition.H_number_fraction;
+  const double nH = xh * environment->rho_cgs / PROTONMASS;
   const double temperature = work->thermodynamics.temperature;
   double abund_old[N_SP];
 #ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
@@ -1612,9 +1614,9 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
   for(int species = 0; species < N_SP; species++) {
     abund_old[species] = state->abund[species];
 #ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-    initial_abundance[species] = state->abund[species] / XH;
+    initial_abundance[species] = state->abund[species] / xh;
 #endif
-    abundance[species] = state->abund[species] / XH;
+    abundance[species] = state->abund[species] / xh;
   }
 
   if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
@@ -1633,7 +1635,7 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
   }
 #else
   if(!update_simultaneously(
-         nH, dt, abundance, &work->rates))
+         nH, dt, abundance, &work->rates, environment->composition))
     return CHEMISTRY_STATUS_NOT_CONVERGED;
 #endif
 
@@ -1644,7 +1646,7 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
 #endif
 
   for(int species = 0; species < N_SP; species++)
-    state->abund[species] = abundance[species] * XH;
+    state->abund[species] = abundance[species] * xh;
 
 #ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
   for(int iteration = 0; iteration < 16; iteration++) {
@@ -1652,13 +1654,13 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
     for(size_t i = 0; i < intermediate_equilibrium_species_count; i++)
       previous_intermediate_equilibrium[i] = state->abund[intermediate_equilibrium_species[i]];
 
-    chemistry_explicit_enforce_constraints(initial_abundance, state->abund);
+    chemistry_explicit_enforce_constraints(initial_abundance, state->abund, environment->composition);
     for(int species = 0; species < N_SP; species++)
-      abundance[species] = state->abund[species] / XH;
+      abundance[species] = state->abund[species] / xh;
     if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
       return CHEMISTRY_STATUS_NOT_CONVERGED;
     for(size_t i = 0; i < intermediate_equilibrium_species_count; i++)
-      state->abund[intermediate_equilibrium_species[i]] = abundance[intermediate_equilibrium_species[i]] * XH;
+      state->abund[intermediate_equilibrium_species[i]] = abundance[intermediate_equilibrium_species[i]] * xh;
 
     double max_change = 0.0;
     for(size_t i = 0; i < intermediate_equilibrium_species_count; i++) {
@@ -1712,27 +1714,28 @@ ChemistryStatus chemistry::SahaSolver::solve(const ChemEnvironment &env, ChemSta
   auto *state = &input;
   auto *workspace = &output;
   const double n_nuclei = environment->rho_cgs / PROTONMASS;
-  const double nH = XH * n_nuclei;
+  const double xh = environment->composition.H_number_fraction;
+  const double nH = xh * n_nuclei;
   const double T_gas = workspace->thermodynamics.temperature;
-  const double y_H2_init = state->abund[sH2I] / XH;
-  const double y_Hp_init = state->abund[sHII] / XH;
-  const double y_Hm_init = state->abund[sHM] / XH;
+  const double y_H2_init = state->abund[sH2I] / xh;
+  const double y_Hp_init = state->abund[sHII] / xh;
+  const double y_Hm_init = state->abund[sHM] / xh;
   double y_input[N_SP];
 
-  y_input[sELEC] = state->abund[sELEC] / XH;
-  y_input[sHI] = state->abund[sHI] / XH;
-  y_input[sHII] = state->abund[sHII] / XH;
-  y_input[sH2I] = state->abund[sH2I] / XH;
-  y_input[sHM] = state->abund[sHM] / XH;
+  y_input[sELEC] = state->abund[sELEC] / xh;
+  y_input[sHI] = state->abund[sHI] / xh;
+  y_input[sHII] = state->abund[sHII] / xh;
+  y_input[sH2I] = state->abund[sH2I] / xh;
+  y_input[sHM] = state->abund[sHM] / xh;
 
   workspace->evaluation.err_chem = chem_saha_5sp(
       environment->run->rate_tables, nH, T_gas, y_input);
 
-  state->abund[sHI] = y_input[sHI] * XH;
-  state->abund[sHII] = y_input[sHII] * XH;
-  state->abund[sH2I] = y_input[sH2I] * XH;
-  state->abund[sHM] = y_input[sHM] * XH;
-  state->abund[sELEC] = y_input[sELEC] * XH;
+  state->abund[sHI] = y_input[sHI] * xh;
+  state->abund[sHII] = y_input[sHII] * xh;
+  state->abund[sH2I] = y_input[sH2I] * xh;
+  state->abund[sHM] = y_input[sHM] * xh;
+  state->abund[sELEC] = y_input[sELEC] * xh;
 
   double edot_H2form = 0.;
   double edot_ionize = 0.;
@@ -1782,7 +1785,20 @@ void chemistry_correct_full_implicit_intermediate_guess(
 }
 
 bool ChemNewtonSystem::prepare(const ChemState *state,
-    const ChemRates *rates, double nH, ChemNewtonReference &reference_value) {
+    const ChemRates *rates, double nH, ChemNewtonReference &reference_value, ChemistryComposition composition) {
+#ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
+  // The actual stored C/O partition can differ from the dust metallicity,
+  // even when a caller has chosen not to normalize its input.
+  double carbon = 0., oxygen = 0.;
+  for(int j = 0; j < TGCHEM_NUM_ABUNDANCES; ++j) {
+    const auto *n = chemistry_species_definition(static_cast<SPECIES>(j))->nuclei;
+    carbon += n[CHEM_ELEMENT_C] * state->abund[j];
+    oxygen += n[CHEM_ELEMENT_O] * state->abund[j];
+  }
+  composition.C_number_fraction = carbon;
+  composition.O_number_fraction = oxygen;
+#endif
+  this->composition = composition;
   auto *problem = this;
   auto *reference = &reference_value;
   problem->initial_abundance = reference->initial_abundance;
@@ -1799,7 +1815,7 @@ bool ChemNewtonSystem::prepare(const ChemState *state,
       chemistry_profile_set_failure(1);
       return 0;
     }
-    problem->abundance[species] = state->abund[species] / XH;
+    problem->abundance[species] = state->abund[species] / composition.H_number_fraction;
     reference->initial_abundance[species] = problem->abundance[species];
     reference->cooling_initial_abundance[species] = state->abund[species];
   }
@@ -1826,9 +1842,15 @@ bool ChemNewtonSystem::prepare(const ChemState *state,
 
     reference->initialization_floor[species] = parameters->floor;
 
-    if(parameters->upper_bound_per_hydrogen > 0.0)
-      reference->upper_bound[species] =
-          parameters->upper_bound_per_hydrogen;
+    if(parameters->upper_bound_factor > 0.0) {
+      const auto *nuclei = chemistry_species_definition(static_cast<SPECIES>(species))->nuclei;
+      double upper = parameters->upper_bound_factor;
+      if(nuclei[CHEM_ELEMENT_HE])
+        upper *= composition.He_number_fraction / composition.H_number_fraction;
+      if(nuclei[CHEM_ELEMENT_D])
+        upper *= composition.D_number_fraction / composition.H_number_fraction;
+      reference->upper_bound[species] = upper;
+    }
   }
 
   for(size_t element_index = 0;
@@ -1839,7 +1861,7 @@ bool ChemNewtonSystem::prepare(const ChemState *state,
     if(element->initialization_upper_bound_factor == 0.0)
       continue;
 
-    double upper_bound = chemistry_element_budget(element, reference->initial_abundance);
+    double upper_bound = chemistry_element_budget(element, reference->initial_abundance, composition);
 
     upper_bound *= element->initialization_upper_bound_factor;
     upper_bound = dmax(upper_bound, 1.e-80);
@@ -1864,9 +1886,10 @@ bool ChemNewtonSystem::prepare(const ChemState *state,
 #endif
 
   /* Select algebraic reservoirs and make the first state consistent. */
-  repair_initial_abundances(problem->abundance);
+  repair_initial_abundances(problem->abundance, composition);
 
-  if(!(&problem->conservation)->build(reference->initial_abundance, problem->abundance)
+  if(!(&problem->conservation)->build(reference->initial_abundance, problem->abundance,
+                                    CHEM_REACTION_IMPLICIT, composition)
 #ifdef CHEMISTRY_FULL_IMPLICIT_EQUILIBRIUM_INITIALIZATION
       || !chemistry_initialize_full_implicit_intermediates(
              nH, equilibrium_initialization_electron, problem->abundance, rates,
@@ -1902,7 +1925,7 @@ bool ChemNewtonSystem::initialize(double nH, double dt, const double *newton_gue
   if(newton_guess){
     for(int species = 0; species < N_SP; species++)
       if(!(&problem->conservation)->is_algebraic(static_cast<SPECIES>(species)))
-        problem->abundance[species] = newton_guess[species] / XH;
+        problem->abundance[species] = newton_guess[species] / composition.H_number_fraction;
     if(!(&problem->conservation)->update_algebraic(nH, problem->abundance, rates))
       return 0;
   }
@@ -2096,7 +2119,7 @@ bool ChemNewtonSystem::export_solution(const ChemEnvironment *environment,
   }
 
   for(int species = 0; species < N_SP; species++)
-    state->abund[species] = abundance[species] * XH;
+    state->abund[species] = abundance[species] * composition.H_number_fraction;
 
   ChemistryStatus cooling_status =
       chemistry::CoolingEvaluator(*environment, *state, *work).chemical(dt, cooling_initial_abundance);
@@ -2107,7 +2130,7 @@ bool ChemNewtonSystem::export_solution(const ChemEnvironment *environment,
 }
 
 
-static void repair_initial_abundances(double *yi){
+static void repair_initial_abundances(double *yi, ChemistryComposition composition){
   const double soft_normalization_tolerance = 1.e-3;
 
   /* Repair pathological trace-species guesses before measuring totals. */
@@ -2125,7 +2148,7 @@ static void repair_initial_abundances(double *yi){
     if(element->initial_normalization == CHEM_INITIAL_NORMALIZATION_NONE)
       continue;
 
-    double target = element->total_per_hydrogen;
+    double target = chemistry_element_budget(element, yi, composition);
     double content = 0.0;
 
     for(int species = 0; species < N_SP; species++){
@@ -2220,7 +2243,7 @@ static void repair_initial_abundances(double *yi){
     if(element->initial_normalization == CHEM_INITIAL_NORMALIZATION_NONE)
       continue;
 
-    double target = element->total_per_hydrogen;
+    double target = chemistry_element_budget(element, yi, composition);
     double reservoir_threshold = 0.1 * target;
     enum SPECIES reservoir = element->initial_fallback_reservoir;
 

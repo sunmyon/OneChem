@@ -21,6 +21,7 @@
 
 ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_data) {
   const auto *environment = &environment_;
+  const auto composition = environment->composition;
   const auto *state = &state_;
   auto *work = &workspace_;
   const auto *step = &step_data;
@@ -167,9 +168,9 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
   if(denom < 1.e-100)
     denom = 1.e-100;
 
-  double fHeI_eq   = XHe * work->rates.forward[4]*work->rates.forward[6] / denom;
-  double fHeII_eq  = XHe * work->rates.forward[3]*work->rates.forward[6] / denom;
-  double fHeIII_eq = XHe * work->rates.forward[3]*work->rates.forward[5] / denom;
+  double fHeI_eq   = composition.He_number_fraction * work->rates.forward[4]*work->rates.forward[6] / denom;
+  double fHeII_eq  = composition.He_number_fraction * work->rates.forward[3]*work->rates.forward[6] / denom;
+  double fHeIII_eq = composition.He_number_fraction * work->rates.forward[3]*work->rates.forward[5] / denom;
   double felec_new = state->abund[sELEC] + fHeII_eq + 2 * fHeIII_eq;
 
   double edot_ceHeI  = -ceHeI * fHeI_eq  * felec_new * n_nuclei * n_nuclei;
@@ -178,18 +179,18 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 
 
   /******************************* H2 & HD lines ***********************************************/
-  double nH  = n_nuclei * XH;
-  double yHI = state->abund[sHI]    / XH;
-  double yHII = state->abund[sHII]  / XH;
-  double yH2I = state->abund[sH2I]  / XH;
-  double y_e  = state->abund[sELEC] / XH;
+  double nH  = n_nuclei * composition.H_number_fraction;
+  double yHI = state->abund[sHI]    / composition.H_number_fraction;
+  double yHII = state->abund[sHII]  / composition.H_number_fraction;
+  double yH2I = state->abund[sH2I]  / composition.H_number_fraction;
+  double y_e  = state->abund[sELEC] / composition.H_number_fraction;
 #ifdef CHEMISTRY_SPECIES_HELIUM
-  double yHeI = state->abund[sHeI]  / XH;
+  double yHeI = state->abund[sHeI]  / composition.H_number_fraction;
 #else
-  double yHeI = XHe / XH;
+  double yHeI = composition.He_number_fraction / composition.H_number_fraction;
 #endif
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
-  double yHDI = state->abund[sHDI]/XH;
+  double yHDI = state->abund[sHDI]/composition.H_number_fraction;
 #endif
 
   double edot_H2 = H2_cooling(nH, T_gas, yHI, yH2I, yHeI, yHII, y_e);
@@ -249,9 +250,9 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
   double nCI  = n_nuclei * state->abund[sCI];
   double nCII = n_nuclei * state->abund[sCII];
 #else
-  double nOI  = n_nuclei * XH * Y_O_sun * metallicity;
-  double nCI  = n_nuclei * XH * Y_C_sun * metallicity;
-  double nCII = n_nuclei * XH * Y_C_sun * metallicity;
+  const double nOI = environment->nOI;
+  const double nCI = environment->nCI;
+  const double nCII = environment->nCII;
 #endif
   double ne   = state->abund[sELEC] * n_nuclei;
 
@@ -294,7 +295,7 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 #endif
 #if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   edot_cont = -continuum_cooling_rate_thin(
-      T_gas, rho_gas, state->abund, work->diagnostics_enabled);
+      T_gas, rho_gas, state->abund, work->diagnostics_enabled, composition.He_number_fraction);
 #else
   double edot_reHI    = -reHII*  state->abund[sHII] * state->abund[sELEC] * n_nuclei*n_nuclei;
   double edot_CIE     = -cie  *  state->abund[sH2I] * state->abund[sH2I]  * n_nuclei*n_nuclei;
@@ -516,6 +517,7 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 
 ChemistryStatus chemistry::CoolingEvaluator::high_temperature(const ChemStepData &step_data) {
   const auto *environment = &environment_;
+  const auto composition = environment->composition;
   const auto *state = &state_;
   auto *work = &workspace_;
   const auto *step = &step_data;
@@ -536,10 +538,10 @@ ChemistryStatus chemistry::CoolingEvaluator::high_temperature(const ChemStepData
   double edot_cont = 0.;
 #if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   edot_cont = -continuum_cooling_rate_thin(
-      T_gas, rho_gas, state->abund, work->diagnostics_enabled);
+      T_gas, rho_gas, state->abund, work->diagnostics_enabled, composition.He_number_fraction);
 #endif
   double edot_reHI = -8.418e-26*pow(T_gas,0.11) * n_nuclei*n_nuclei;
-  double edot_brem = -1.43e-27*sqrt(T_gas) * (1. + 4.*XHe/XH) * n_nuclei * n_nuclei;
+  double edot_brem = -1.43e-27*sqrt(T_gas) * (1. + 4.*composition.He_number_fraction/composition.H_number_fraction) * n_nuclei * n_nuclei;
 
   if(work->diagnostics_enabled)
     printf("T_gas=%g edot_reHI=%g brem=%g cont=%g\n", T_gas, edot_reHI, edot_brem, edot_cont);
@@ -614,6 +616,7 @@ ChemistryStatus chemistry::CoolingEvaluator::high_temperature(const ChemStepData
 
 ChemistryStatus chemistry::CoolingEvaluator::chemical(double dt, const double *abund_old) {
   const auto *environment = &environment_;
+  const auto composition = environment->composition;
   const auto *state = &state_;
   auto *work = &workspace_;
 
@@ -686,7 +689,7 @@ ChemistryStatus chemistry::CoolingEvaluator::chemical(double dt, const double *a
 
     edot_HMform = 0.;
   }else{
-    if(XH * n_nuclei < N_THREEBODY){
+    if(composition.H_number_fraction * n_nuclei < N_THREEBODY){
       edot_H2form_HM_loss = eV_to_erg * ( work->rates.forward[8]  * n_HM   * n_HI * 3.73 / (1. + n_nuclei/n_crit)
 #ifdef CHEMISTRY_SPECIES_H2_PLUS
 					  + work->rates.forward[10] * n_H2II * n_HI * 1.83 / (1. + n_nuclei/n_crit)

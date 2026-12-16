@@ -101,10 +101,14 @@ typedef struct {
 #endif
 } ChemGlobalStep;
 
-typedef struct {
+typedef struct ChemEnvironment {
   const ChemRunView *run;
   const ChemGlobalStep *global;
 
+  ChemistryComposition composition;
+#if defined(CHEMISTRY_METALLICITY) && !defined(CHEMISTRY_SPECIES_CARBON_OXYGEN)
+  double nCI, nCII, nOI;  /* prescribed trace coolant densities, cm^-3 */
+#endif
   double rho_cgs;       /* g cm^-3 */
   double metallicity;
 

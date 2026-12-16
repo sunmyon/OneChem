@@ -2,6 +2,7 @@
 #define COOLING_FUNC_H
 
 #include "chemistry_build_config.h"
+#include "include/chemistry/chemistry_composition.h"
 
 typedef struct ChemistryContinuumOpacityTables ChemistryContinuumOpacityTables;
 
@@ -25,7 +26,7 @@ double calc_continuum_opacities(const ChemistryContinuumOpacityTables *tables,
                                 double length, struct opacities *opacities);
 double continuum_cooling_rate_thin(double temperature, double density,
                                    const double *abundances,
-                                   int diagnostics_enabled);
+                                   int diagnostics_enabled, double helium);
 double continuum_cooling_rate_thin_Lambda(double temperature);
 double get_PlanckOpacity(double temperature, double density);
 double fesc_Lya(double nH, double temperature, double y_H, double y_e,

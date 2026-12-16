@@ -38,9 +38,10 @@ Compile-time features are not represented as runtime switches in
 `ChemRunContext`.  For example, `fixed_temperature` exists only under
 `CHEMISTRY_FIXED_TEMPERATURE`; HD-only fields remain guarded by `HD`.  The context carries
 values required by the selected build, not features excluded from that build.
-The fixed H/He/D reference composition is similarly not a run input: it defines
-the normalization of `Abund[]` and is exposed as immutable chemistry ABI
-metadata.  The former external `XH`, `XHe`, and `XHD` symbols no longer exist.
+The cell environment carries H, He, D, C and O as nuclei per rho/mp.
+The host interface resolves the default mixture or the supplied abundances
+before the numerical step. Element and species metadata contain no fixed
+reservoir totals.
 
 ## Migrated source boundary
 

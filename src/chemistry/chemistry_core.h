@@ -5,7 +5,16 @@
 #include "species.h"
 
 #include "chemistry_types.h"
-#include "include/chemistry/chemistry.h"
+
+struct ChemistryCellEnvironment;
+struct ChemistryStepContext;
+struct ChemistryGlobalEnvironment;
+struct ChemistryAdvanceOptions;
+struct ChemistryState;
+struct ChemistryResult;
+
+ChemistryComposition chemistry_collect_composition(const ChemEnvironment &env, const ChemState &state, int count);
+ChemistryStatus chemistry_apply_element_totals(const ChemistryComposition &composition, ChemState &state);
 
 #ifdef CHEMISTRY_PROFILE
 
@@ -101,12 +110,14 @@ public:
                           ChemWorkspace &workspace, const ChemistryCellEnvironment &cell,
                           double duration_s, const ChemistryAdvanceOptions &options,
                           ChemistryState &state, ChemistryResult &result) const;
+  static ChemistryStatus import_composition(const ChemistryCellEnvironment &cell,
+                                             ChemEnvironment &environment, ChemState &state);
   static ChemistryStatus prepare(const ChemistryGlobalEnvironment &global,
                                  ChemistryStepContext &step);
   static void prepare_cell(const ChemEnvironment &environment, const ChemState &state,
                            double temperature, double duration_s, ChemStepData &step);
 private:
-  static void set_high_temperature_ionization_state(ChemState &state);
+  static void set_high_temperature_ionization_state(ChemState &state, ChemistryComposition composition);
   static void evaluate_high_temperature_cooling(const ChemEnvironment &environment,
       const ChemStepData &step, const ChemState &state, double temperature, ChemWorkspace &workspace);
   static int evolve_high_temperature(const ChemEnvironment &environment, const ChemStepData &step,

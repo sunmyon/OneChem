@@ -276,12 +276,81 @@ invent a metallicity value. In standalone, the value comes from
 metal physics), so standalone must set `METALLICITY` rather than
 `CHEMISTRY_METALLICITY`.
 
-Metallicity storage and communication are host concerns. Core always reads the
-solar-unit value in `ChemistryCellEnvironment::metallicity`. AREPO uses advected
-cell metallicity only with METAL_ADVECTION_SC and without CONSTANT_METALLICITY;
-otherwise metal-enabled builds supply All.Metallicity. Uniform values are
-reconstructed on the receiving rank, avoiding a per-cell communication field.
-Neither host macro participates in core solver decisions.
+## Cell composition
+
+`ChemistryCellEnvironment::metallicity` is the dust and opacity metallicity
+in solar units. All abundances in `composition` and `ChemistryState` are
+particle counts divided by rho/mp.
+
+The host selects storage with `ONECHEM_ADAPTOR` (AREPO = 1 including
+GFM, AREPO2 = 2) and input with `ONECHEM_MODE` (DEFAULT or FIXED = 0, ELEMENTS = 1,
+SPECIES = 2). The native AREPO2 executable uses its own adapter. The
+AREPO host uses the same adapter with or without GFM. With GFM stellar
+evolution, omitting the mode selects ELEMENTS or SPECIES if the C/O network
+is enabled. Explicit DEFAULT retains fixed chemistry budgets for comparison.
+Other hosts retain DEFAULT when the mode is omitted.
+The adapter enables metal cooling for ELEMENTS and the C/O network for
+SPECIES. Only the public input and output carry the composition selection.
+Each `ChemEnvironment` carries its own `composition` with `H_number_fraction`,
+`He_number_fraction`, `D_number_fraction`, `C_number_fraction` and
+`O_number_fraction`. All five count nuclei per rho/mp. Normalize to H only
+inside calculations that use n_i/n_H. The solver receives these values,
+including for new Newton guesses. The direct driver overload requires an
+already prepared environment and charge-balanced state.
+
+* `CHEMISTRY_COMPOSITION_DEFAULT` (zero) retains the legacy fixed H/He/D
+  budgets and metallicity prescription. `chemistry_default_composition(Z)`
+  returns the reference network mixture for Z in solar units. The trace
+  cooling configuration keeps its original C/H and O/H coefficients.
+  The optional
+  `CHEMISTRY_NORMALIZE_ABUNDANCES` solar rescaling applies only here.
+* `CHEMISTRY_COMPOSITION_ELEMENTS` takes `composition` from the host.
+  Set H, He, D, C and O to the respective mass fractions divided by
+  1, 4, 2, 12 and 16.
+  H, He and D retain their input species ratios within each family, with
+  hydrogen in HD accounted for first. Supply a partition for each active
+  family with nonzero total. Zero C or O is a physical zero at any Z.
+  With `CHEMISTRY_METALLICITY` and no C/O network, all C and O are
+  trace CII and OI coolants. They supply no electrons to the H network.
+  Set SD93 off for CII and OI alone. Explicitly enabling SD93 retains
+  the original additional cooling. Dust processes still use total Z.
+* `CHEMISTRY_COMPOSITION_SPECIES` uses the stored species to infer element
+  budgets before integration. The C/O network uses this mode for individual
+  abundances, including mixed molecules. CH is an input in the full network
+  and an internal variable with `CHEMISTRY_INTERMEDIATE_EQUILIBRIUM`.
+  The network evolves the supplied partition. Electrons follow ionic charge.
+
+In AREPO with GFM stellar evolution the gas state contains ELEC, HI, HII,
+HeI, HeII, HeIII, H2I and HM, with optional network extensions. Give fresh
+gas a species partition via ChemicalAbundances or the INITUNIFORM parameters.
+GFM scales the initial parameter ratios to the cell's H and He budgets.
+A supplied species state sets those budgets directly. For variable composition,
+GFM derives H and He for stellar evolution from the transported species and
+reconstructs electrons from charge. At a face, AREPO scales the species
+and metal fluxes together by the mass flux divided by the sum of H, He
+and metal mass fractions. H2 counts twice, He nuclei count four times
+and electrons do not enter the sum. The metal contribution is the sum
+of the metal slots including OtherMetals when present, or total Z otherwise.
+The limiter switches the entire mixture to donor values when necessary.
+Thermal wind and stellar returns enter
+as HII and HeIII. When the D network is enabled, the AREPO host requires
+a Deuterium entry in GFM in every mode and fails at startup if absent.
+ELEMENTS uses GFM C and O mass fractions on AREPO or a
+cell environment provider on AREPO2. SPECIES requires the host to supply new C and O in
+the species array.
+`CHEMISTRY_SPECIES_HELIUM` evolves HeI, HeII and HeIII with the supplied
+radiation. Without it, `CHEMISTRY_HELIUM_EQ_COOLING` optionally estimates
+He stages in collisional equilibrium for excitation cooling. It does not
+solve photoionization equilibrium or add electrons to the evolved network.
+
+On success, read the evolved species, specific thermal energy and gamma from
+`ChemistryState`. `ChemistryResult::composition_mode` records the selected
+input and `ChemistryResult::composition` reports final nuclear abundances in
+the same units as the input. The output counts each nucleus in the solved
+species, including algebraic intermediates. Untracked reservoirs retain their
+prescribed totals. No CI, CII or molecular output is generated from elemental
+input. AREPO updates its species and mass-weighted species arrays and keeps
+GFM element masses under the control of advection and stellar enrichment.
 
 AREPO background radiation takes its blackbody effective temperature directly
 from `All.Teff` (kelvin), at initialization and each step. TYPE_B/TYPE_3E4 do

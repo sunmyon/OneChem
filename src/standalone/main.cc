@@ -124,7 +124,7 @@ double compute_temp(int ithis)
 #endif
 
   double utherm_cgs = SphP[ithis].ThermalEnergy * All.UnitEnergy_in_cgs / All.UnitMass_in_g;
-  return chemistry_temperature(abund, SphP[ithis].Gamma, utherm_cgs);
+  return chemistry_temperature(abund, SphP[ithis].Gamma, utherm_cgs, chemistry_default_composition(0.).He_number_fraction);
 }
 
 static char *trim_text(char *text)
@@ -140,6 +140,7 @@ static char *trim_text(char *text)
 static int run_single_chemistry_step(const char *path, int diagnostic_mode,
                                      const char *guess_path)
 {
+  const auto composition = chemistry_default_composition(0.);
   FILE *input = fopen(path, "r");
   if(!input) {
     fprintf(stderr, "cannot open chemistry-step input '%s': %s\n", path, strerror(errno));
@@ -312,7 +313,7 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
         fclose(input);
         return 2;
       }
-      abundance[species] = stored_abundance_assignment ? value / XH : value;
+      abundance[species] = stored_abundance_assignment ? value / composition.H_number_fraction : value;
       abundance_set[species] = 1;
     }
     assignment = strtok(NULL, ";");
@@ -321,7 +322,7 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
   fclose(input);
 
   if(n_nuclei <= 0.0 && nH > 0.0)
-    n_nuclei = nH / XH;
+    n_nuclei = nH / composition.H_number_fraction;
   if(n_nuclei <= 0.0 || temperature <= 0.0 || metallicity < 0.0 || dt <= 0.0) {
     fprintf(stderr, "chemistry-step input requires nH_cm3 or n_nuclei_cm3, T_K, Z, and dt_s\n");
     return 2;
@@ -411,10 +412,10 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
   sph_in.stellar_rad_flux = stellar_radiation_flux;
 #endif
   for(int species = 0; species < sSTORED_END; species++)
-    sph_out.Abund[species] = XH * abundance[species];
+    sph_out.Abund[species] = composition.H_number_fraction * abundance[species];
   sph_out.Gamma = gamma_input > 1.0 ? gamma_input :
-      compute_gamma_from_abund(sph_out.Abund, temperature);
-  double molecular_weight = chemistry_molecular_weight(sph_out.Abund);
+      chemistry_gamma_from_abundances(sph_out.Abund, temperature, composition.He_number_fraction);
+  double molecular_weight = chemistry_molecular_weight(sph_out.Abund, composition.He_number_fraction);
   double utherm_cgs = BOLTZMANN * temperature /
       ((sph_out.Gamma - 1.0) * molecular_weight * PROTONMASS);
   if(utherm_input_cgs > 0.0)
@@ -445,8 +446,8 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
     const int deuterium_modes = 1;
 #endif
     const unsigned long grid_count = carbon_oxygen_count * hydrogen_modes * deuterium_modes;
-    const double carbon_total = XH * A_C_sun * metallicity;
-    const double oxygen_total = XH * A_O_sun * metallicity;
+    const double carbon_total = chemistry_default_composition(metallicity).C_number_fraction;
+    const double oxygen_total = chemistry_default_composition(metallicity).O_number_fraction;
     double started = gettimeofday_sec();
 
     for(unsigned long guess_index = 0; guess_index < grid_count; guess_index++) {
@@ -469,11 +470,11 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
       if(deuterium_mode != 1) {
         guess[sDI] = guess[sDII] = guess[sHDI] = 0.0;
         if(deuterium_mode == 0)
-          guess[sHDI] = D_number_fraction;
+          guess[sHDI] = composition.D_number_fraction;
         else if(deuterium_mode == 2)
-          guess[sDI] = D_number_fraction;
+          guess[sDI] = composition.D_number_fraction;
         else
-          guess[sDII] = D_number_fraction;
+          guess[sDII] = composition.D_number_fraction;
       }
 #endif
       guess[sCI] = guess[sCII] = guess[sCO] = guess[sCO2] = 0.0;
@@ -516,7 +517,7 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
             hydrogen_in_other_species +=
                 chemistry_species_definition(static_cast<SPECIES>(species))->nuclei[CHEM_ELEMENT_H] *
                 guess[species];
-        double hydrogen_available = standalone_max(XH - hydrogen_in_other_species, 0.0);
+        double hydrogen_available = standalone_max(composition.H_number_fraction - hydrogen_in_other_species, 0.0);
         if(hydrogen_mode == 0)
           guess[sH2I] = 0.5 * hydrogen_available;
         else if(hydrogen_mode == 2)
@@ -539,10 +540,10 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
                gettimeofday_sec() - started);
         for(int species = 0; species < sSTORED_END; species++)
           printf("xguess_%s=%.17g\n", chemistry_species_definition(static_cast<SPECIES>(species))->name,
-                 guess[species] / XH);
+                 guess[species] / composition.H_number_fraction);
         for(int species = 0; species < sSTORED_END; species++)
           printf("root_%s=%.17g\n", chemistry_species_definition(static_cast<SPECIES>(species))->name,
-                 trial.Abund[species] / XH);
+                 trial.Abund[species] / composition.H_number_fraction);
         return 0;
       }
       if((guess_index + 1) % 1000 == 0)
@@ -601,7 +602,7 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
         fclose(guess_input);
         return 2;
       }
-      newton_guess[species] = XH * value;
+      newton_guess[species] = composition.H_number_fraction * value;
       guess_set[species] = 1;
     }
     fclose(guess_input);
@@ -664,11 +665,11 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
             for(int species = 0; species < sSTORED_END; species++)
               printf("guess_%s=%.17g\n",
                      chemistry_species_definition(static_cast<SPECIES>(species))->name,
-                     trial_guess[species] / XH);
+                     trial_guess[species] / composition.H_number_fraction);
             for(int species = 0; species < sSTORED_END; species++)
               printf("root_%s=%.17g\n",
                      chemistry_species_definition(static_cast<SPECIES>(species))->name,
-                     trial.Abund[species] / XH);
+                     trial.Abund[species] / composition.H_number_fraction);
             return 0;
           }
         }
@@ -698,13 +699,13 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
           success_count++;
           double scan_dii = 0.0;
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
-          scan_dii = trial_guess[sDII] / XH;
+          scan_dii = trial_guess[sDII] / composition.H_number_fraction;
 #endif
           printf("CHEM_GUESS_SCAN_SUCCESS fraction=%.3f HII=%.17g DII=%.17g",
-                 fraction, trial_guess[sHII] / XH, scan_dii);
+                 fraction, trial_guess[sHII] / composition.H_number_fraction, scan_dii);
 #ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
           printf(" CO=%.17g CO2=%.17g",
-                 trial_guess[sCO] / XH, trial_guess[sCO2] / XH);
+                 trial_guess[sCO] / composition.H_number_fraction, trial_guess[sCO2] / composition.H_number_fraction);
 #endif
           printf("\n");
         }
@@ -757,8 +758,8 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
         printf("CHEM_GUESS_REVERT species=%s converged=%d physical=%.17g successful=%.17g\n",
                chemistry_species_definition(static_cast<SPECIES>(reverted_species))->name,
                trial_status == 1,
-               sph_out.Abund[reverted_species] / XH,
-               newton_guess[reverted_species] / XH);
+               sph_out.Abund[reverted_species] / composition.H_number_fraction,
+               newton_guess[reverted_species] / composition.H_number_fraction);
       }
       {
         double trial_guess[TGCHEM_NUM_ABUNDANCES];
@@ -788,12 +789,12 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
   int converged = diagnostic_mode == 2 ? status == 0 : status == 1;
   double elapsed = gettimeofday_sec() - started;
   double final_temperature = chemistry_temperature(sph_out.Abund, sph_out.Gamma,
-      sph_out.Utherm * (All.UnitEnergy_in_cgs / All.UnitMass_in_g));
+      sph_out.Utherm * (All.UnitEnergy_in_cgs / All.UnitMass_in_g), composition.He_number_fraction);
   printf("CHEM_STEP converged=%d status=%d elapsed_s=%.9g n_nuclei_cm3=%.17g T_initial_K=%.17g T_final_K=%.17g Z=%.17g dt_s=%.17g\n",
          converged, status, elapsed, n_nuclei, temperature, final_temperature, metallicity, dt);
   for(int species = 0; species < sSTORED_END; species++)
     printf("%s=%.17g\n", chemistry_species_definition(static_cast<SPECIES>(species))->name,
-           sph_out.Abund[species] / XH);
+           sph_out.Abund[species] / composition.H_number_fraction);
   return converged ? 0 : 1;
 }
 
@@ -871,6 +872,7 @@ static void init_chem_rerun_record(ChemRerunRecord *record)
 static int parse_chem_rerun_assignments(char *text, ChemRerunRecord *record,
                                         const char *path, int line_number)
 {
+  const auto composition = chemistry_default_composition(0.);
   char *assignment = strtok(text, ";");
   while(assignment) {
     char *entry_text = trim_text(assignment);
@@ -976,7 +978,7 @@ static int parse_chem_rerun_assignments(char *text, ChemRerunRecord *record,
         fprintf(stderr, "%s:%d: unknown key '%s'\n", path, line_number, key);
         return 0;
       }
-      record->abundance[species] = stored_abundance_assignment ? value / XH : value;
+      record->abundance[species] = stored_abundance_assignment ? value / composition.H_number_fraction : value;
       record->abundance_set[species] = 1;
     }
     assignment = strtok(NULL, ";");
@@ -990,9 +992,10 @@ static int parse_chem_rerun_assignments(char *text, ChemRerunRecord *record,
 static void run_chem_rerun_record(const ChemRerunRecord *record,
                                   const char *path, int line_number)
 {
+  const auto composition = chemistry_default_composition(0.);
   double n_nuclei = record->n_nuclei;
   if(n_nuclei <= 0.0 && record->nH > 0.0)
-    n_nuclei = record->nH / XH;
+    n_nuclei = record->nH / composition.H_number_fraction;
   if(n_nuclei <= 0.0 || record->temperature <= 0.0 ||
      record->metallicity < 0.0 || record->dt <= 0.0) {
     fprintf(stderr,
@@ -1093,10 +1096,10 @@ static void run_chem_rerun_record(const ChemRerunRecord *record,
   sph_in.stellar_rad_flux = record->stellar_radiation_flux;
 #endif
   for(int species = 0; species < sSTORED_END; species++)
-    sph_out.Abund[species] = XH * record->abundance[species];
+    sph_out.Abund[species] = composition.H_number_fraction * record->abundance[species];
   sph_out.Gamma = record->gamma_input > 1.0 ? record->gamma_input :
-      compute_gamma_from_abund(sph_out.Abund, record->temperature);
-  double molecular_weight = chemistry_molecular_weight(sph_out.Abund);
+      chemistry_gamma_from_abundances(sph_out.Abund, record->temperature, composition.He_number_fraction);
+  double molecular_weight = chemistry_molecular_weight(sph_out.Abund, composition.He_number_fraction);
   double utherm_cgs = BOLTZMANN * record->temperature /
       ((sph_out.Gamma - 1.0) * molecular_weight * PROTONMASS);
   if(record->utherm_input_cgs > 0.0)
@@ -1108,7 +1111,7 @@ static void run_chem_rerun_record(const ChemRerunRecord *record,
   int status = chemistry_adapter.solve_fixed(&sph_in, &sph_out, record->temperature, record->dt);
   double elapsed = gettimeofday_sec() - started;
   double final_temperature = chemistry_temperature(sph_out.Abund, sph_out.Gamma,
-      sph_out.Utherm * (All.UnitEnergy_in_cgs / All.UnitMass_in_g));
+      sph_out.Utherm * (All.UnitEnergy_in_cgs / All.UnitMass_in_g), composition.He_number_fraction);
 
   printf("CHEM_REPLAY_LOG_RESULT line=%d diagnostic_id=%llu converged=%d"
          " status=%d elapsed_s=%.9g n_nuclei_cm3=%.17g T_initial_K=%.17g"
@@ -1169,6 +1172,7 @@ static void print_single_chemistry_step_input(const struct chemdata_in *input,
                                               const struct chemdata_out *output,
                                               double temperature, double dt)
 {
+  const auto composition = chemistry_default_composition(0.);
   fprintf(stderr, "CHEM_STEP_INPUT_BEGIN\\n");
   fprintf(stderr, "n_nuclei_cm3=%.17g\n", input->rho_cgs / PROTONMASS);
   fprintf(stderr, "T_K=%.17g\n", temperature);
@@ -1181,7 +1185,7 @@ static void print_single_chemistry_step_input(const struct chemdata_in *input,
   fprintf(stderr, "dt_s=%.17g\n", dt);
   for(int species = 0; species < sSTORED_END; species++)
     fprintf(stderr, "x0_%s=%.17g\n", chemistry_species_definition(static_cast<SPECIES>(species))->name,
-            output->Abund[species] / XH);
+            output->Abund[species] / composition.H_number_fraction);
   fprintf(stderr, "CHEM_STEP_INPUT_END\n");
 }
 #endif
@@ -1198,6 +1202,7 @@ int set_J21(const RadiationRateContext *radiation_context);
 #endif
 
 int main(int argc, char **argv){
+  const auto composition = chemistry_default_composition(0.);
   int  ifunc, i;
   int exit_status = 0;
   int  istep_max = 10000000;
@@ -1469,7 +1474,7 @@ int main(int argc, char **argv){
 	      ////////////////////////////////////////////////////////////////////////////////////////////////////
 	      int idump = 0, istep =  0;
 
-	      double nH_init = XH * SphP[0].Density * All.HubbleParam * All.HubbleParam * All.UnitDensity_in_cgs/PROTONMASS;
+	      double nH_init = composition.H_number_fraction * SphP[0].Density * All.HubbleParam * All.HubbleParam * All.UnitDensity_in_cgs/PROTONMASS;
 	      double SHR = 1.666;
 	      double rho_gas  = SphP[0].Density * All.HubbleParam * All.HubbleParam * All.UnitDensity_in_cgs*All.cf_a3inv;
 	      SphP[0].t_col = compute_collapse_time(1.66,rho_gas); // in sec (if rho0 is in cgs)
@@ -1505,7 +1510,7 @@ int main(int argc, char **argv){
 #endif
 
 		double rho_gas  = SphP[0].Density * All.HubbleParam * All.HubbleParam * All.UnitDensity_in_cgs*All.cf_a3inv;
-		double nH = XH*rho_gas/PROTONMASS;
+		double nH = composition.H_number_fraction*rho_gas/PROTONMASS;
 
 
 #ifdef CHEMISTRY_OLD
@@ -1904,6 +1909,7 @@ static FILE *open_output_file(const char *path, const char *mode){
 }
 
 void dump_data(int idump, char *outname, int mode){
+  const auto composition = chemistry_default_composition(0.);
 
   int i;
 
@@ -1996,38 +2002,38 @@ void dump_data(int idump, char *outname, int mode){
   }
 
   dens_out = SphP[0].Density;
-  nHout    = XH*SphP[0].Density * All.UnitDensity_in_cgs * All.HubbleParam * All.HubbleParam/PROTONMASS;
+  nHout    = composition.H_number_fraction*SphP[0].Density * All.UnitDensity_in_cgs * All.HubbleParam * All.HubbleParam/PROTONMASS;
   Tout     = SphP[0].temperature;
   Tdust    = SphP[0].Tdust;
   gamma    = SphP[0].Gamma;
   SHR      = SphP[0].SHR;
 
-  ab_elec  = SphP[0].elec /XH;
-  ab_HI    = SphP[0].HI   /XH;
-  ab_HII   = SphP[0].HII  /XH;
+  ab_elec  = SphP[0].elec /composition.H_number_fraction;
+  ab_HI    = SphP[0].HI   /composition.H_number_fraction;
+  ab_HII   = SphP[0].HII  /composition.H_number_fraction;
 #ifdef CHEMISTRY_SPECIES_HELIUM
-  ab_HeI   = SphP[0].HeI  /XH;
-  ab_HeII  = SphP[0].HeII /XH;
-  ab_HeIII = SphP[0].HeIII/XH;
+  ab_HeI   = SphP[0].HeI  /composition.H_number_fraction;
+  ab_HeII  = SphP[0].HeII /composition.H_number_fraction;
+  ab_HeIII = SphP[0].HeIII/composition.H_number_fraction;
 #else
   ab_HeI   = 0.;
   ab_HeII  = 0.;
   ab_HeIII = 0.;
 #endif
-  ab_H2I   = SphP[0].H2I  /XH;
+  ab_H2I   = SphP[0].H2I  /composition.H_number_fraction;
 #ifdef CHEMISTRY_SPECIES_H2_PLUS
-  ab_H2II  = SphP[0].H2II /XH;
+  ab_H2II  = SphP[0].H2II /composition.H_number_fraction;
 #endif
-  ab_HM    = SphP[0].HM   /XH;
+  ab_HM    = SphP[0].HM   /composition.H_number_fraction;
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
-  ab_DI    = SphP[0].DI   /XH;
-  ab_DII   = SphP[0].DII  /XH;
-  ab_HDI   = SphP[0].HDI  /XH;
+  ab_DI    = SphP[0].DI   /composition.H_number_fraction;
+  ab_DII   = SphP[0].DII  /composition.H_number_fraction;
+  ab_HDI   = SphP[0].HDI  /composition.H_number_fraction;
 #ifdef CHEMISTRY_SPECIES_HD_PLUS
-  ab_HDII  = SphP[0].HDII /XH;
+  ab_HDII  = SphP[0].HDII /composition.H_number_fraction;
 #endif
 #ifdef CHEMISTRY_SPECIES_D_MINUS
-  ab_DM    = SphP[0].DM   /XH;
+  ab_DM    = SphP[0].DM   /composition.H_number_fraction;
 #endif
 #else
   ab_DI    = 0.;
@@ -2059,7 +2065,7 @@ void dump_data(int idump, char *outname, int mode){
 #ifdef CHEMISTRY_SPECIES_HELIUM
     + SphP[0].HeI + SphP[0].HeII + SphP[0].HeIII
 #else
-    + 0.0625
+    + composition.He_number_fraction
 #endif
     ;
 
@@ -2155,8 +2161,8 @@ void dump_data(int idump, char *outname, int mode){
 #ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
   fprintf(fpout, " %20.10e %20.10e %20.10e %20.10e"
                  " %20.10e %20.10e %20.10e %20.10e",
-          SphP[0].CI / XH, SphP[0].CII / XH, SphP[0].CO / XH, SphP[0].CO2 / XH,
-          SphP[0].OI / XH, SphP[0].OH / XH, SphP[0].H2O / XH, SphP[0].O2 / XH); // 30--37
+          SphP[0].CI / composition.H_number_fraction, SphP[0].CII / composition.H_number_fraction, SphP[0].CO / composition.H_number_fraction, SphP[0].CO2 / composition.H_number_fraction,
+          SphP[0].OI / composition.H_number_fraction, SphP[0].OH / composition.H_number_fraction, SphP[0].H2O / composition.H_number_fraction, SphP[0].O2 / composition.H_number_fraction); // 30--37
 #endif
   fputc('\n', fpout);
 
@@ -2544,6 +2550,7 @@ int set_J21(const RadiationRateContext *radiation_context){
 
 
 int initialize_cells(double z, double theta){
+  const auto composition = chemistry_default_composition(0.);
   double rho_inst, Temp_inst, rho0, Tvir, n_nuclei0;
   int j, ifunc;
   double ab_H, ab_He, ab_elec, ab_HI, ab_HII, ab_HeI, ab_HeII, ab_HeIII, ab_HM, ab_DI, ab_DII, ab_HDI, ab_HDII, ab_DM;
@@ -2568,7 +2575,7 @@ int initialize_cells(double z, double theta){
     StandaloneVirialDarkMatterDensity = SphP[0].DMdensity;
     SphP[i].Density = StandaloneVirialDarkMatterDensity * 0.16; // gram/cc
 
-    //SphP[i].Density  = 4.5e-3 * PROTONMASS / XH;
+    //SphP[i].Density  = 4.5e-3 * PROTONMASS / composition.H_number_fraction;
 
     rho0 = SphP[i].Density;
 
@@ -2607,16 +2614,16 @@ int initialize_cells(double z, double theta){
     SphP[i].temp_hold  =SphP[i].temperature;
 
     // PRIMORDIAL ELEMENTS /////////////////////////////////////////////////////////////////////////////
-    //ab_HII  = 3.7e-4 * H_number_fraction;
+    //ab_HII  = 3.7e-4 * composition.H_number_fraction;
     ab_HII  = 2.e-4;
 #ifdef HIGH_TEMP
     ab_HII  = 2.e-1;
 #endif
 
     //ab_HII  = 1.e-4;
-    //ab_HII  = 1.0e-2 * H_number_fraction;
-    ab_HM   = 1.0e-12 * H_number_fraction;
-    //ab_H2I  = 2.0e-6 * H_number_fraction;
+    //ab_HII  = 1.0e-2 * composition.H_number_fraction;
+    ab_HM   = 1.0e-12 * composition.H_number_fraction;
+    //ab_H2I  = 2.0e-6 * composition.H_number_fraction;
     //ab_H2I  = 2.0e-6;
     //ab_H2I  = 1.0e-6;
     ab_H2I  = 1.0e-6;
@@ -2625,23 +2632,23 @@ int initialize_cells(double z, double theta){
     ab_H2II = 3.7e-4 * ab_H2I;
 
 #ifdef FULLY_MOLECULAR
-    ab_H2I = (0.5 - 1.e-4) * H_number_fraction;
-    ab_HI  = 1.e-4 * H_number_fraction;
-    ab_HII = 1.e-6 * H_number_fraction;
+    ab_H2I = (0.5 - 1.e-4) * composition.H_number_fraction;
+    ab_HI  = 1.e-4 * composition.H_number_fraction;
+    ab_HII = 1.e-6 * composition.H_number_fraction;
 #endif
 
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
     ab_DII  = 1.0e-20;
     ab_DM   = 1.0e-20;
-    ab_HDI  = 1.0e-9 * H_number_fraction;
+    ab_HDI  = 1.0e-9 * composition.H_number_fraction;
     ab_HDII = 1.0e-20;
-    ab_DI   = D_number_fraction - ab_HDI - ab_HDII - ab_DII - ab_DM;
+    ab_DI   = composition.D_number_fraction - ab_HDI - ab_HDII - ab_DII - ab_DM;
 #endif
-    ab_HI   = H_number_fraction - 1.0*ab_HII - 2.0*ab_H2I;
+    ab_HI   = composition.H_number_fraction - 1.0*ab_HII - 2.0*ab_H2I;
 
 #ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
-    ab_CII  = XH * A_C_sun * All.Metallicity;
-    ab_OI   = XH * A_O_sun * All.Metallicity;
+    ab_CII  = chemistry_default_composition(All.Metallicity).C_number_fraction;
+    ab_OI   = chemistry_default_composition(All.Metallicity).O_number_fraction;
 #endif
 
 #ifdef METALLICITY
@@ -2650,7 +2657,7 @@ int initialize_cells(double z, double theta){
 
     ab_HeII = 1.0e-10;
     ab_HeIII= 1.0e-20;
-    ab_HeI  = He_number_fraction - ab_HeII - ab_HeIII;
+    ab_HeI  = composition.He_number_fraction - ab_HeII - ab_HeIII;
 
     SphP[i].HI   = ab_HI;
     SphP[i].HII  = ab_HII;
@@ -2767,7 +2774,7 @@ int initialize_cells(double z, double theta){
       abund[sH2O] = SphP[i].H2O;
       abund[sO2] = SphP[i].O2;
 #endif
-      SphP[i].Gamma = compute_gamma_from_abund(abund, T0);
+      SphP[i].Gamma = chemistry_gamma_from_abundances(abund, T0, composition.He_number_fraction);
     }
 #endif
 
@@ -2816,6 +2823,7 @@ int initialize_cells(double z, double theta){
 
 #ifdef MODE_TEST
 void Init_test(int ithis,double *a_start,double *dt_sec){
+  const auto composition = chemistry_default_composition(0.);
   int i=0, ifunc;
   int flag_column = 0;
   double fac, J21;
@@ -2966,12 +2974,12 @@ void Init_test(int ithis,double *a_start,double *dt_sec){
   for(i = 0; i < TGCHEM_NUM_ABUNDANCES; i++)
     yi[i] = 0.0;
   yi[sELEC] = 1.0e-4;
-  yi[sHI] = XH - 1.0e-4 - 2.0e-8;
+  yi[sHI] = composition.H_number_fraction - 1.0e-4 - 2.0e-8;
   yi[sHII] = 1.0e-4;
   yi[sH2I] = 1.0e-8;
   yi[sHM] = 1.0e-20;
 #ifdef CHEMISTRY_SPECIES_HELIUM
-  yi[sHeI] = XHe;
+  yi[sHeI] = composition.He_number_fraction;
   yi[sHeII] = 0.0;
   yi[sHeIII] = 0.0;
 #endif
@@ -2979,7 +2987,7 @@ void Init_test(int ithis,double *a_start,double *dt_sec){
   yi[sH2II] = 0.0;
 #endif
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
-  yi[sDI] = D_number_fraction;
+  yi[sDI] = composition.D_number_fraction;
   yi[sDII] = 0.0;
   yi[sHDI] = 0.0;
 #ifdef CHEMISTRY_SPECIES_HD_PLUS
@@ -3152,7 +3160,7 @@ void Init_test(int ithis,double *a_start,double *dt_sec){
 #ifdef CHEMISTRY_SPECIES_HELIUM
     + SphP[ithis].HeI + SphP[ithis].HeII + SphP[ithis].HeIII
 #else
-    + 0.0625
+    + composition.He_number_fraction
 #endif
     ;
 

@@ -176,7 +176,7 @@ int density_isobaric(int ithis, double rho_init, double T_init, double *da_requi
 double compute_collapse_time(double SHR, double rho_gas){
   double t_ff = sqrt(3.0*M_PI/32.0/GRAVITY/rho_gas); //unit in sec
   double factor = 0.;
-  if(rho_gas > 1.0e2*PROTONMASS/XH) {
+  if(rho_gas > 1.0e2*PROTONMASS/chemistry_default_composition(0.).H_number_fraction) {
     if(SHR<0.83)
       factor = 0.0;
     else if(SHR<1.0)
@@ -288,7 +288,7 @@ int compute_molecular_weight(int ithis){
 #ifdef CHEMISTRY_SPECIES_HELIUM
     + SphP[ithis].HeI + SphP[ithis].HeII + SphP[ithis].HeIII
 #else
-    + XHe
+    + chemistry_default_composition(0.).He_number_fraction
 #endif
     ;
   SphP[ithis].molecular_weight = 1.0 / sum_fraction;
@@ -329,7 +329,7 @@ int compute_molecular_weight(int ithis){
   abund[sO2] = SphP[ithis].O2;
 #endif
 
-  SphP[ithis].molecular_weight = chemistry_molecular_weight(abund);
+  SphP[ithis].molecular_weight = chemistry_molecular_weight(abund, chemistry_default_composition(0.).He_number_fraction);
 #endif
 
   return 1;

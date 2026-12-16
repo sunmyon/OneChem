@@ -36,7 +36,7 @@ double nH_stiff_eos=0;
 #ifdef INITUNIFORM
 // Per-species uniform initial abundance, applied unconditionally on a fresh IC start
 // (All.RestartFlag==RST_BEGIN), overriding whatever the IC file supplied -- mirrors
-// AREPO's INITUNIFORM (init.c: SphP[i].Abund[j] = XH * All.InitAbund[j]; read_ic.c
+// AREPO's INITUNIFORM (init.c: SphP[i].Abund[j] = reference hydrogen fraction * All.InitAbund[j]; read_ic.c
 // there additionally skips reading the ChemicalAbundances dataset in this case, which
 // here is unnecessary since it's READ_IF_PRESENT and gets overwritten below anyway).
 // Indexed by the species enum from species.h, so it automatically tracks whichever
@@ -95,6 +95,10 @@ public:
     for(double a: init_abund)
       if(!std::isfinite(a) || a<0) Terminate("CHEMISTRY: Init<species> (INITUNIFORM) values must be finite and non-negative");
 #endif
+#if ONECHEM_MODE == 1 || (ONECHEM_MODE == 2 && !defined(CHEMISTRY_SPECIES_HELIUM))
+    if(!environment_provider_)
+      Terminate("CHEMISTRY: the selected network needs a cell environment provider for untracked elements");
+#endif
     if(All.ComovingIntegrationOn)
       Terminate("CHEMISTRY: cosmological drift/entropy factors require a variable-gamma formulation; use non-comoving integration");
     if(!std::isfinite(initial_metallicity) || initial_metallicity<0 || !(cmb_temperature>0) || !std::isfinite(cmb_temperature) || (distribute!=0 && distribute!=1))
@@ -141,14 +145,23 @@ public:
     std::vector<chemistry::ArepoNgWork> work;
     for(gas_iterator_up_to_timebin p(particles,All.HighestSynchronizedTimeBin);p();p++) {
       if(p->getTimeBin()==0 || p->getMass()<=0) continue;
-#ifdef STIFF_EOS
-      // Comoving integration is rejected above, so density needs no a^-3/h^2 factors here.
-      if(chemistry_hydrogen_number_density(p->Density*All.UnitDensity_in_cgs) > nH_stiff_eos) continue;
-#endif
       chemistry::ArepoNgWork w{};
       w.environment.density_cgs=p->Density*All.UnitDensity_in_cgs;
       w.environment.metallicity=p->Chemistry.metallicity;
       if(environment_provider_) environment_provider_(p(),w.environment);
+#ifdef STIFF_EOS
+#if ONECHEM_MODE == 1
+      const double hydrogen=w.environment.composition.H_number_fraction;
+#elif ONECHEM_MODE == 2
+      double hydrogen=0.;
+#define ADD_H(symbol,name,charge,h,he,d,c,o) hydrogen += (h) * p->Chemistry.abundance[s##symbol];
+      CHEM_SPECIES_STORED_LIST(ADD_H)
+#undef ADD_H
+#else
+      const double hydrogen=chemistry_default_composition(0.).H_number_fraction;
+#endif
+      if(chemistry_hydrogen_number_density(w.environment.density_cgs,hydrogen)>nH_stiff_eos) continue;
+#endif
       std::copy(std::begin(p->Chemistry.abundance),std::end(p->Chemistry.abundance),w.abundance);
       w.internal_energy_cgs=p->Utherm*unit_energy(); w.gamma=p->Chemistry.gamma;
       // NG advances cells on the actual particle bin (min of gravity/hydro),
@@ -168,6 +181,9 @@ public:
     for(size_t i=0;i<work.size();++i) {
       auto *p=owners[i]; const auto &w=work[i];
       std::copy(std::begin(w.abundance),std::end(w.abundance),p->Chemistry.abundance);
+#if ONECHEM_MODE != 0 && !defined(CHEMISTRY_SPECIES_HELIUM)
+      p->Chemistry.He_number_fraction=w.result.composition.He_number_fraction;
+#endif
       const double floor=std::max(All.MinEgySpec,p->Chemistry.energy_at_temperature(All.MinGasTemp)/unit_energy());
       const double u=std::max(w.internal_energy_cgs/unit_energy(),floor);
       p->Energy+=p->getMass()*(u-p->Utherm);
@@ -198,12 +214,12 @@ void chemistry_ng_initialize_particle(sph_particle_data *p, bool initialize_ener
 #ifdef INITUNIFORM
   if(All.RestartFlag==RST_BEGIN) {
     // Unconditional override from Init<Species> parameters, matching AREPO's
-    // INITUNIFORM: SphP[i].Abund[j] = XH * All.InitAbund[j] for every stored species,
+    // INITUNIFORM: SphP[i].Abund[j] = reference hydrogen fraction * All.InitAbund[j] for every stored species,
     // regardless of whatever the IC file supplied.
     p->Chemistry={};
     p->Chemistry.metallicity=initial_metallicity;
     p->Chemistry.network_signature=chemistry::arepo_ng_network_signature();
-    const double h=CHEMISTRY_HYDROGEN_NUCLEI_PER_BARYON;
+    const double h=chemistry_default_composition(0.).H_number_fraction;
 #define CHEM_INITUNIFORM_APPLY(symbol,name,charge,h_,he,d,c,o) p->Chemistry.abundance[s##symbol]=h*init_abund[s##symbol];
     CHEM_SPECIES_STORED_LIST(CHEM_INITUNIFORM_APPLY)
 #undef CHEM_INITUNIFORM_APPLY
@@ -213,7 +229,7 @@ void chemistry_ng_initialize_particle(sph_particle_data *p, bool initialize_ener
     double hydrogen=p->Chemistry.abundance[sHI]+p->Chemistry.abundance[sHII]+2*p->Chemistry.abundance[sH2I];
     if(hydrogen==0 && p->Chemistry.network_signature==0) {
       p->Chemistry.initialize(p->getMass(),initial_metallicity);
-      const double h=CHEMISTRY_HYDROGEN_NUCLEI_PER_BARYON;
+      const double h=chemistry_default_composition(0.).H_number_fraction;
       p->Chemistry.abundance[sHII]=h*initial_ionized_fraction;
       p->Chemistry.abundance[sELEC]=p->Chemistry.abundance[sHII];
       p->Chemistry.abundance[sH2I]=h*initial_molecular_fraction;

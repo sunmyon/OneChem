@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../host_options.h"
+
 #include "species.h"
 #include "include/chemistry/chemistry.h"
 #include <mpi.h>
@@ -22,6 +24,9 @@ struct ArepoNgCell {
   double species_mass[TGCHEM_NUM_ABUNDANCES]; // gas mass times abundance
   double metallicity; // solar units
   double metal_mass; // gas mass times metallicity
+#if ONECHEM_MODE != 0 && !defined(CHEMISTRY_SPECIES_HELIUM)
+  double He_number_fraction; // supplied by the cell environment provider
+#endif
   double gamma;
   std::uint64_t network_signature;
   void initialize(double mass, double metallicity_solar);

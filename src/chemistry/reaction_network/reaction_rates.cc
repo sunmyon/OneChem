@@ -25,25 +25,26 @@ void chemistry::ReactionRateEvaluator::evaluate_chemical_energy_timescale()
   const auto *environment = &environment_;
   const auto *state = &state_;
   auto *work = &workspace_;
-  const double nH = XH * environment->rho_cgs / PROTONMASS;
+  const double xh = environment->composition.H_number_fraction;
+  const double nH = xh * environment->rho_cgs / PROTONMASS;
   const double temperature = work->thermodynamics.temperature;
 
   const double *a = state->abund;
-  const double n_elec = nH * a[sELEC] / XH;
-  const double n_HI = nH * a[sHI] / XH;
-  const double n_HM = nH * a[sHM] / XH;
-  const double n_H2I = nH * a[sH2I] / XH;
+  const double n_elec = nH * a[sELEC] / xh;
+  const double n_HI = nH * a[sHI] / xh;
+  const double n_HM = nH * a[sHM] / xh;
+  const double n_H2I = nH * a[sH2I] / xh;
 #ifdef CHEMISTRY_SPECIES_H2_PLUS
-  const double n_H2II = nH * a[sH2II] / XH;
+  const double n_H2II = nH * a[sH2II] / xh;
 #endif
 #ifdef CHEMISTRY_SPECIES_HELIUM
-  const double n_HeI = nH * a[sHeI] / XH;
-  const double n_HeII = nH * a[sHeII] / XH;
+  const double n_HeI = nH * a[sHeI] / xh;
+  const double n_HeII = nH * a[sHeII] / xh;
 #endif
 
   const double n_crit = (1.e6 / sqrt(temperature)) /
-      (1.6 * a[sHI] / XH * exp(-pow(400.0 / temperature, 2.0)) +
-       1.4 * a[sH2I] / XH * exp(-12000.0 / (temperature + 1200.0)));
+      (1.6 * a[sHI] / xh * exp(-pow(400.0 / temperature, 2.0)) +
+       1.4 * a[sH2I] / xh * exp(-12000.0 / (temperature + 1200.0)));
 
   double edot_H2form = eV_to_erg * work->rates.forward[8] * n_HM * n_HI *
                        3.73 / (1.0 + n_crit / n_HI);
@@ -94,13 +95,14 @@ void chemistry::ReactionRateEvaluator::evaluate_timescale()
   const auto *state = &state_;
   auto *workspace = &workspace_;
   const double n_nuclei = environment->rho_cgs / PROTONMASS;
-  const double nH = XH * n_nuclei;
+  const double xh = environment->composition.H_number_fraction;
+  const double nH = xh * n_nuclei;
   double abundance[N_SP];
   double production[N_SP];
   double destruction[N_SP];
 
   for(int species = 0; species < N_SP; species++)
-    abundance[species] = state->abund[species] / XH;
+    abundance[species] = state->abund[species] / xh;
 
   (environment->run->network)->production_destruction( nH,
       abundance, workspace->rates.forward, workspace->rates.inverse,
@@ -128,7 +130,8 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
   const ChemistryRateTables *tables = environment->run->rate_tables;
   const double rho_cgs = environment->rho_cgs;
   const double n_nuclei = rho_cgs / PROTONMASS;
-  const double nH = XH * n_nuclei;
+  const double xh = environment->composition.H_number_fraction;
+  const double nH = xh * n_nuclei;
 
   const double T_gas = workspace->thermodynamics.temperature;
 #if CHEMISTRY_UPDATE_CORE_LENGTH

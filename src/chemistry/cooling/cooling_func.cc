@@ -1147,7 +1147,7 @@ class ContinuumEmission final {
 public:
   static double lambda(double temperature);
   static double cooling(double temperature, double density,
-                        const double *abundances, int diagnostics_enabled);
+                        const double *abundances, int diagnostics_enabled, double helium);
   static int output();
 private:
 enum ContCooling{
@@ -1216,7 +1216,7 @@ double ContinuumEmission::lambda(double T_gas){
 
 double ContinuumEmission::cooling(double T_gas, double rho_cgs,
                                    const double *abund,
-                                   int diagnostics_enabled){
+                                   int diagnostics_enabled, double helium){
   if(T_gas < 100.) return 0.;
 
   /************* DEBUGGING... [CHON200417] **************/
@@ -1257,7 +1257,7 @@ double ContinuumEmission::cooling(double T_gas, double rho_cgs,
   double n_HeII = n_nuclei * abund[sHeII];
 #endif
 #else
-  double n_HeI  = n_nuclei * XHe;
+  double n_HeI  = n_nuclei * helium;
   //n_HeI  = 0.;
 #endif
 
@@ -1335,8 +1335,8 @@ double continuum_cooling_rate_thin_Lambda(double temperature) {
   return ContinuumEmission::lambda(temperature);
 }
 double continuum_cooling_rate_thin(double temperature, double density,
-                                   const double *abundances, int diagnostics_enabled) {
-  return ContinuumEmission::cooling(temperature, density, abundances, diagnostics_enabled);
+                                   const double *abundances, int diagnostics_enabled, double helium) {
+  return ContinuumEmission::cooling(temperature, density, abundances, diagnostics_enabled, helium);
 }
 int output_cooling_rate(void) { return ContinuumEmission::output(); }
 

@@ -63,14 +63,14 @@ int main(int argc, char **argv)
     abund[sHeII] = 0.05;
     double expected = 4 * M_PI * std::pow(10., -21.4171 - 0.995727 * logT +
                                          0.0714639 * logT * logT) * 0.1 * 0.05;
-    double actual = continuum_cooling_rate_thin(temperature, PROTONMASS, abund, 0);
+    double actual = continuum_cooling_rate_thin(temperature, PROTONMASS, abund, 0, chemistry_default_composition(0.).He_number_fraction);
     CHECK(std::fabs(actual / expected - 1.) < 1.e-12);
     abund[sHeII] = 0.;
     abund[sHI] = 0.8;
     expected = 4 * M_PI * 0.1 * 0.8 *
       (std::pow(10., -31.211 + 1.1678 * logT - 0.030473 * logT * logT) +
        std::pow(10., -38.564 + 3.4681 * logT - 0.17880 * logT * logT));
-    actual = continuum_cooling_rate_thin(temperature, PROTONMASS, abund, 0);
+    actual = continuum_cooling_rate_thin(temperature, PROTONMASS, abund, 0, chemistry_default_composition(0.).He_number_fraction);
     CHECK(std::fabs(actual / expected - 1.) < 1.e-12);
   }
 #endif

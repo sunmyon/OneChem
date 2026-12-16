@@ -6,6 +6,8 @@
 
 #include <mpi.h>
 
+#include "adapters/host_options.h"
+
 extern "C" {
 #include "allvars.h"
 }
@@ -14,6 +16,13 @@ extern "C" {
 #include "chemistry_model.hpp"
 #include "dust_cooling.h"
 #include "thermodynamics.h"
+
+#if defined(ONECHEM_ADAPTOR) && ONECHEM_ADAPTOR != 1
+#error "This host builds the AREPO adaptor (ONECHEM_ADAPTOR=1)"
+#endif
+#if ONECHEM_MODE == 1
+#error "This legacy host supplies only total Z. ELEMENTS requires individual C and O abundances."
+#endif
 
 #define LOCK_NEXPORT
 #define UNLOCK_NEXPORT
@@ -161,6 +170,7 @@ static inline void particle2in_arepo(int i, ChemistryCellEnvironment *cell,
                                     ChemistryState *state)
 {
   memset(cell, 0, sizeof(*cell));
+  cell->composition_mode = static_cast<ChemistryCompositionMode>(ONECHEM_MODE);
   cell->diagnostic_id = (int) P[i].ID;
   cell->density_cgs = All.UnitDensity_in_cgs * SphP[i].Density *
                   All.HubbleParam * All.HubbleParam * All.cf_a3inv;
@@ -229,6 +239,34 @@ static inline void out2particle_arepo(int i, const ChemistryState *state,
 #endif
 }
 
+#ifdef STIFF_EOS
+static double hydrogen_fraction(int i)
+{
+#if ONECHEM_MODE == 2
+  double total = 0.;
+#define ADD_H(symbol,name,charge,h,he,d,c,o) total += (h) * SphP[i].Abund[s##symbol];
+  CHEM_SPECIES_STORED_LIST(ADD_H)
+#undef ADD_H
+  return total;
+#else
+  (void)i;
+  return chemistry_default_composition(0.).H_number_fraction;
+#endif
+}
+#endif
+
+static double helium_fraction(const double *abund)
+{
+#if ONECHEM_MODE == 2 && defined(CHEMISTRY_SPECIES_HELIUM)
+  return abund[sHeI] + abund[sHeII] + abund[sHeIII];
+#elif ONECHEM_MODE == 2
+#error "The AREPO SPECIES adapter requires stored helium species"
+#else
+  (void)abund;
+  return chemistry_default_composition(0.).He_number_fraction;
+#endif
+}
+
 extern "C" double compute_temp(int ithis)
 {
   /* Preserve the operation order of the historical AREPO implementation. */
@@ -237,7 +275,7 @@ extern "C" double compute_temp(int ithis)
   double abund[TGCHEM_NUM_ABUNDANCES];
   double gamma;
   particle_chemistry_state_read(ithis, abund, &gamma);
-  return chemistry_temperature(abund, gamma, utherm_cgs);
+  return chemistry_temperature(abund, gamma, utherm_cgs, helium_fraction(abund));
 }
 
 extern "C" double compute_xmu(struct sph_particle_data sph_p)
@@ -245,7 +283,7 @@ extern "C" double compute_xmu(struct sph_particle_data sph_p)
   double abund[TGCHEM_NUM_ABUNDANCES];
   for(int species = 0; species < TGCHEM_NUM_ABUNDANCES; species++)
     abund[species] = sph_p.Abund[species];
-  return chemistry_molecular_weight(abund);
+  return chemistry_molecular_weight(abund, helium_fraction(abund));
 }
 
 extern "C" void cooling_only(void){
@@ -309,7 +347,7 @@ extern "C" void cooling_only(void){
 #ifdef STIFF_EOS
       const double rho_cgs = All.UnitDensity_in_cgs * SphP[i].Density *
           All.HubbleParam * All.HubbleParam * All.cf_a3inv;
-      double nH = chemistry_hydrogen_number_density(rho_cgs);
+      double nH = chemistry_hydrogen_number_density(rho_cgs, hydrogen_fraction(i));
 
       double nH_StiffEos = All.nH_StiffEos;
 #ifdef REFINEMENT_AROUND_BH_SC
@@ -456,7 +494,7 @@ void chem_balance(const chemistry::Model *context,
 #ifdef STIFF_EOS
       const double rho_cgs = All.UnitDensity_in_cgs * SphP[i].Density *
           All.HubbleParam * All.HubbleParam * All.cf_a3inv;
-      double nH = chemistry_hydrogen_number_density(rho_cgs);
+      double nH = chemistry_hydrogen_number_density(rho_cgs, hydrogen_fraction(i));
       if(nH > All.nH_StiffEos)
 	continue;
 #endif
@@ -595,6 +633,7 @@ void chem_evaluate(int target,
 {
   ChemistryCellEnvironment cell;
   memset(&cell, 0, sizeof(cell));
+  cell.composition_mode = static_cast<ChemistryCompositionMode>(ONECHEM_MODE);
   cell.diagnostic_id = (int) ChemDataGet[target].ID;
   cell.density_cgs = All.UnitDensity_in_cgs * ChemDataGet[target].Density *
                  All.HubbleParam * All.HubbleParam * All.cf_a3inv;

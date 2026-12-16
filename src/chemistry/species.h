@@ -161,21 +161,23 @@
   X(HeIII)
 #define CHEM_HELIUM_RANDOM_PARTITION(X) CHEM_HELIUM_RESERVOIRS(X)
 #define CHEM_ELEMENT_CONSERVATION_HELIUM(X) \
-  X(CHEM_ELEMENT_HE, XHe / XH, 0, 0.0, helium_reservoirs, \
+  X(CHEM_ELEMENT_HE, 0.0, helium_reservoirs, \
     sizeof(helium_reservoirs) / sizeof(helium_reservoirs[0]), \
     helium_random_partition, \
     sizeof(helium_random_partition) / sizeof(helium_random_partition[0]), \
     CHEM_INITIAL_NORMALIZATION_EXCESS_ONLY, sHeIII)
 /* Preserve caller-provided helium fractions.  Electron-scaled seeds for
  * vanishing HeII or HeIII inject positive charge and create electron spikes. */
+/* Relative headroom reproduces the legacy Newton cap for DEFAULT He/H. */
 #define CHEM_SPECIES_INITIALIZATION_HELIUM(X) \
-  X(HeI,   0.0, 0.0, 0.09, 0, 1) \
-  X(HeII,  0.0, 0.0, 0.09, 0, 1) \
-  X(HeIII, 0.0, 0.0, 0.09, 0, 1)
+  X(HeI,   0.0, 0.0, 1.0944, 0, 1) \
+  X(HeII,  0.0, 0.0, 1.0944, 0, 1) \
+  X(HeIII, 0.0, 0.0, 1.0944, 0, 1)
 #else
 #define CHEM_HELIUM_RESERVOIRS(X)
 #define CHEM_HELIUM_RANDOM_PARTITION(X)
 #define CHEM_ELEMENT_CONSERVATION_HELIUM(X)
+/* Relative headroom reproduces the legacy Newton cap for DEFAULT He/H. */
 #define CHEM_SPECIES_INITIALIZATION_HELIUM(X)
 #endif
 
@@ -189,7 +191,7 @@
   X(DII) \
   X(HDI)
 #define CHEM_ELEMENT_CONSERVATION_DEUTERIUM(X) \
-  X(CHEM_ELEMENT_D, D_number_fraction / XH, 0, 0.0, \
+  X(CHEM_ELEMENT_D, 0.0, \
     deuterium_reservoirs, \
     sizeof(deuterium_reservoirs) / sizeof(deuterium_reservoirs[0]), \
     deuterium_random_partition, \
@@ -197,9 +199,9 @@
         sizeof(deuterium_random_partition[0]), \
     CHEM_INITIAL_NORMALIZATION_EXCESS_ONLY, sHDI)
 #define CHEM_SPECIES_INITIALIZATION_DEUTERIUM_BASE(X) \
-  X(DI,  1.e-25, 4.e-5, D_number_fraction / XH * 1.001, 0, 1) \
-  X(DII, 1.e-80, 6.e-9, D_number_fraction / XH * 1.001, 1, 1) \
-  X(HDI, 1.e-30, 1.e-8, D_number_fraction / XH * 1.001, 0, 0)
+  X(DI,  1.e-25, 4.e-5, 1.001, 0, 1) \
+  X(DII, 1.e-80, 6.e-9, 1.001, 1, 1) \
+  X(HDI, 1.e-30, 1.e-8, 1.001, 0, 0)
 #else
 #define CHEM_DEUTERIUM_RESERVOIRS(X)
 #define CHEM_DEUTERIUM_RANDOM_PARTITION(X)
@@ -209,14 +211,14 @@
 
 #ifdef CHEMISTRY_SPECIES_HD_PLUS
 #define CHEM_SPECIES_INITIALIZATION_HD_PLUS(X) \
-  X(HDII, 1.e-30, 2.e-18, 0.5 * D_number_fraction / XH, 1, 0)
+  X(HDII, 1.e-30, 2.e-18, 0.5, 1, 0)
 #else
 #define CHEM_SPECIES_INITIALIZATION_HD_PLUS(X)
 #endif
 
 #ifdef CHEMISTRY_SPECIES_D_MINUS
 #define CHEM_SPECIES_INITIALIZATION_D_MINUS(X) \
-  X(DM, 1.e-30, 5.e-16, D_number_fraction / XH, 1, 0)
+  X(DM, 1.e-30, 5.e-16, 1.0, 1, 0)
 #else
 #define CHEM_SPECIES_INITIALIZATION_D_MINUS(X)
 #endif
@@ -242,11 +244,11 @@
   X(H2O) \
   X(O2)
 #define CHEM_ELEMENT_CONSERVATION_CARBON_OXYGEN(X) \
-  X(CHEM_ELEMENT_C, A_C_sun, 1, 1.001, carbon_reservoirs, \
+  X(CHEM_ELEMENT_C, 1.001, carbon_reservoirs, \
     sizeof(carbon_reservoirs) / sizeof(carbon_reservoirs[0]), \
     NULL, 0, \
     CHEM_INITIAL_NORMALIZATION_NONE, sCI) \
-  X(CHEM_ELEMENT_O, A_O_sun, 1, 1.001, oxygen_reservoirs, \
+  X(CHEM_ELEMENT_O, 1.001, oxygen_reservoirs, \
     sizeof(oxygen_reservoirs) / sizeof(oxygen_reservoirs[0]), \
     NULL, 0, \
     CHEM_INITIAL_NORMALIZATION_NONE, sOI)
@@ -281,7 +283,7 @@
 #endif
 
 #define CHEM_ELEMENT_CONSERVATION_LIST(X) \
-  X(CHEM_ELEMENT_H, 1.0, 0, 0.0, hydrogen_reservoirs, \
+  X(CHEM_ELEMENT_H, 0.0, hydrogen_reservoirs, \
     sizeof(hydrogen_reservoirs) / sizeof(hydrogen_reservoirs[0]), \
     hydrogen_random_partition, \
     sizeof(hydrogen_random_partition) / \
@@ -293,7 +295,7 @@
 
 #define CHEM_SPECIES_INITIALIZATION_LIST(X) \
   X(ELEC, 1.e-80, 1.e-15, 2.0, 0, 0) \
-  X(HI,   1.e-20, 0.76,  1.001, 0, 1) \
+  X(HI,   1.e-20, 0.0,  1.001, 0, 1) \
   X(HII,  1.e-20, 1.e-15, 1.001, 0, 1) \
   CHEM_SPECIES_INITIALIZATION_HELIUM(X) \
   X(HM,  1.e-55, 9.e-12, 1.0, 1, 0) \
@@ -313,14 +315,14 @@
 
 #ifdef CHEMISTRY_SPECIES_HD_PLUS
 #define CHEM_RANDOM_INITIALIZATION_HD_PLUS(PARTITION, LOG) \
-  LOG(HDII, 1.e-30, 0.01 * D_number_fraction / XH)
+  LOG(HDII, 1.e-30, 0.01)
 #else
 #define CHEM_RANDOM_INITIALIZATION_HD_PLUS(PARTITION, LOG)
 #endif
 
 #ifdef CHEMISTRY_SPECIES_D_MINUS
 #define CHEM_RANDOM_INITIALIZATION_D_MINUS(PARTITION, LOG) \
-  LOG(DM, 1.e-30, 0.01 * D_number_fraction / XH)
+  LOG(DM, 1.e-30, 0.01)
 #else
 #define CHEM_RANDOM_INITIALIZATION_D_MINUS(PARTITION, LOG)
 #endif
@@ -340,15 +342,6 @@
   LOG(HM, 1.e-55, 1.e-5) \
   CHEM_RANDOM_INITIALIZATION_HELIUM(PARTITION, LOG) \
   CHEM_RANDOM_INITIALIZATION_DEUTERIUM(PARTITION, LOG)
-
-#define H_number_fraction CHEMISTRY_HYDROGEN_NUCLEI_PER_BARYON
-#define He_number_fraction CHEMISTRY_HELIUM_NUCLEI_PER_BARYON
-#define D_number_fraction CHEMISTRY_DEUTERIUM_NUCLEI_PER_BARYON
-
-/* Transitional internal spellings.  These are compile-time aliases, not
- * external variables; new public code should use the descriptive names. */
-#define XH CHEMISTRY_HYDROGEN_NUCLEI_PER_BARYON
-#define XHe CHEMISTRY_HELIUM_NUCLEI_PER_BARYON
 
 #define CHEM_DECLARE_SPECIES(symbol, name, charge, h, he, d, c, o) s##symbol,
 enum SPECIES {
@@ -400,8 +393,6 @@ typedef enum {
 
 typedef struct {
   ChemElement element;
-  double total_per_hydrogen;
-  int metallicity_scaled;
   double initialization_upper_bound_factor;
   const enum SPECIES *reservoirs;
   int reservoir_count;
@@ -415,7 +406,7 @@ typedef struct {
 typedef struct {
   double floor;
   double mean_per_baryon;
-  double upper_bound_per_hydrogen;
+  double upper_bound_factor;  /* fraction of the parent element budget */
   unsigned char scale_with_ionization;
   unsigned char use_floor_as_guess;
 } ChemSpeciesInitialization;
@@ -446,6 +437,8 @@ int chemistry_species_from_name(const char *name, enum SPECIES *species);
 double chemistry_net_charge(const double *abundance);
 double chemistry_neutral_electron_abundance(const double *abundance);
 double chemistry_element_budget(const ChemElementConservationDefinition *element,
-                                const double *initial_per_h);
+                                const double *initial_per_h,
+                                ChemistryComposition composition);
 void chemistry_explicit_enforce_constraints(const double *initial_per_h,
-                                            double *abundance);
+                                            double *abundance,
+                                            ChemistryComposition composition);

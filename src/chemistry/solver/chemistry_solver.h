@@ -63,7 +63,7 @@ private:
   static void update_species(enum SPECIES species, double nH, double dt, const double *initial_abundance, double *abundance, const ChemRates *rates);
   static int update_simultaneously(
     double nH, double dt, double *abundance,
-    const ChemRates *rates);
+    const ChemRates *rates, ChemistryComposition composition);
 };
 #ifdef CHEMISTRY_SAHA
 class SahaSolver final {

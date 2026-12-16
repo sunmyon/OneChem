@@ -36,6 +36,8 @@ INCL += \
   chemistry/solver/chemistry_newton_internal.h \
   chemistry/chemistry_core.h \
   radiation/radiation_rates.h \
+  chemistry/adapters/core_config.h \
+  chemistry/adapters/host_options.h \
   chemistry/adapters/arepo/chemistry_arepo.h
 
 # Keep the portable core's configuration and private include paths target-local.
@@ -50,6 +52,7 @@ $(CHEMISTRY_PORTABLE_BUILD_OBJECTS): CFLAGS += \
 # define CPPC; the portable module can select its matching MPI C++ wrapper.
 CHEMISTRY_CXX ?= $(if $(strip $(CPPC)),$(CPPC),mpicxx)
 CHEMISTRY_PORTABLE_CPP_OBJECTS := $(addprefix $(BUILD_DIR)/,$(patsubst %.cc,%.o,$(filter %.cc,$(CHEMISTRY_PORTABLE_CORE_SOURCES))))
+$(CHEMISTRY_PORTABLE_CPP_OBJECTS): CFLAGS += -include $(SRC_DIR)/$(CHEMISTRY_ROOT)/adapters/core_config.h
 # A pattern rule must not replace the host Makefile's default goal.
 $(BUILD_DIR)/$(CHEMISTRY_ROOT)/%.o: $(SRC_DIR)/$(CHEMISTRY_ROOT)/%.cc
 	$(CHEMISTRY_CXX) $(filter-out -std=%,$(CFLAGS)) -std=c++17 -c $< -o $@

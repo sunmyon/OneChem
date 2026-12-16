@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-#define CHEMISTRY_ABI_VERSION 2u
+#define CHEMISTRY_ABI_VERSION 3u
 
 typedef struct ChemistryConfig {
   uint32_t abi_version;

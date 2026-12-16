@@ -21,8 +21,9 @@ static double total(const double *a, ChemElement element)
 
 static void check_budgets(const double *a, double z)
 {
-  const double targets[] = {XH, He_number_fraction, D_number_fraction,
-                            XH * A_C_sun * z, XH * A_O_sun * z};
+  const auto c = chemistry_default_composition(z);
+  const double targets[] = {c.H_number_fraction, c.He_number_fraction, c.D_number_fraction,
+                            c.C_number_fraction, c.O_number_fraction};
   for(int element = CHEM_ELEMENT_HE; element < CHEM_ELEMENT_COUNT; element++) {
     int present = 0;
     for(int j = 0; j < TGCHEM_NUM_ABUNDANCES; j++)

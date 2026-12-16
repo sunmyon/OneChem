@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "chemistry_composition.h"
 
 typedef struct ChemistryGlobalEnvironment {
   double cmb_temperature;             /* K */
@@ -20,6 +21,12 @@ typedef struct ChemistryGlobalEnvironment {
 typedef struct ChemistryStepContext {
   ChemistryGlobalEnvironment global;
 } ChemistryStepContext;
+
+typedef enum ChemistryCompositionMode {
+  CHEMISTRY_COMPOSITION_DEFAULT = 0, /* legacy fixed mixture / solar-scaled Z */
+  CHEMISTRY_COMPOSITION_ELEMENTS = 1,    /* cell nuclei, CII and OI as trace coolants */
+  CHEMISTRY_COMPOSITION_SPECIES = 2 /* budgets from the stored species */
+} ChemistryCompositionMode;
 
 typedef struct ChemistryCellEnvironment {
   double density_cgs;                  /* g cm^-3 */
@@ -49,6 +56,9 @@ typedef struct ChemistryCellEnvironment {
 
   int diagnostics_enabled;
   uint64_t diagnostic_id;
+
+  ChemistryCompositionMode composition_mode;
+  ChemistryComposition composition;  /* ELEMENTS, or untracked nuclei for SPECIES */
 } ChemistryCellEnvironment;
 
 /*
@@ -76,6 +86,11 @@ typedef struct ChemistryResult {
   int used_implicit_chemistry;
   int used_implicit_energy;
   int converged;
+
+  /* Valid on success. Species are returned in ChemistryState::abundances.
+   * Untracked elements retain the host prescription, not an inferred ion split. */
+  ChemistryCompositionMode composition_mode;
+  ChemistryComposition composition;  /* counts per rho/m_p */
 } ChemistryResult;
 
 #endif

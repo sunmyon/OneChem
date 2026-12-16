@@ -4,7 +4,7 @@ set -eu
 adapter=adapters/arepo/chem_balance.cc
 api_adapter=$adapter
 
-if ! grep -q 'return chemistry_temperature(abund, gamma, utherm_cgs);' "$adapter"; then
+if ! grep -q 'return chemistry_temperature(abund, gamma, utherm_cgs, helium_fraction(abund));' "$adapter"; then
   echo "error: AREPO compute_temp no longer delegates to chemistry_temperature" >&2
   exit 1
 fi

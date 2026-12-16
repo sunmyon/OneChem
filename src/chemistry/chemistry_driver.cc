@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include "chemistry_model.hpp"
+#include "include/chemistry/chemistry.h"
 #include "chemistry_cooling.h"
 #include "cooling_func.h"
 #include "reaction_rates.h"
@@ -17,10 +18,10 @@
 #error "Fixed-temperature chemistry does not use the implicit energy solver"
 #endif
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
-static void impose_fixed_temperature(ChemState &state, double temperature) {
-  state.gamma = chemistry_gamma_from_abundances(state.abund, temperature);
+static void impose_fixed_temperature(ChemState &state, double temperature, double helium) {
+  state.gamma = chemistry_gamma_from_abundances(state.abund, temperature, helium);
   state.utherm_cgs = BOLTZMANN * temperature /
-      ((state.gamma - 1) * PROTONMASS * chemistry_molecular_weight(state.abund));
+      ((state.gamma - 1) * PROTONMASS * chemistry_molecular_weight(state.abund, helium));
 }
 #endif
 
@@ -77,17 +78,21 @@ void chemistry::Driver::prepare_cell(const ChemEnvironment &env, const ChemState
 #endif
 }
 
-void chemistry::Driver::set_high_temperature_ionization_state(ChemState &state)
+void chemistry::Driver::set_high_temperature_ionization_state(ChemState &state, ChemistryComposition composition)
 {
-  state.abund[sHI] = 1.e-10 * XH;
-  state.abund[sHII] = XH;
-  state.abund[sH2I] = 1.e-10 * XH;
-  state.abund[sHM] = 1.e-12 * XH;
-  state.abund[sELEC] = XH;
+  const double xh = composition.H_number_fraction;
 #ifdef CHEMISTRY_SPECIES_HELIUM
-  state.abund[sHeI] = 1.e-10 * XHe;
-  state.abund[sHeII] = 1.e-10 * XHe;
-  state.abund[sHeIII] = XHe - state.abund[sHeI] - state.abund[sHeII];
+  const double xhe = composition.He_number_fraction;
+#endif
+  state.abund[sHI] = 1.e-10 * xh;
+  state.abund[sHII] = xh;
+  state.abund[sH2I] = 1.e-10 * xh;
+  state.abund[sHM] = 1.e-12 * xh;
+  state.abund[sELEC] = xh;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  state.abund[sHeI] = 1.e-10 * xhe;
+  state.abund[sHeII] = 1.e-10 * xhe;
+  state.abund[sHeIII] = xhe - state.abund[sHeI] - state.abund[sHeII];
   state.abund[sELEC] += state.abund[sHeII] + 2.0 * state.abund[sHeIII];
 #endif
   state.gamma = 5.0 / 3.0;
@@ -104,12 +109,13 @@ void chemistry::Driver::evaluate_high_temperature_cooling(const ChemEnvironment 
   double energy_rate = -8.418e-26 * pow(temperature, 0.11) * n_nuclei * n_nuclei;
 
   energy_rate -= 1.43e-27 * sqrt(temperature) *
-                 (1.0 + 4.0 * XHe / XH) * n_nuclei * n_nuclei;
+                 (1.0 + 4.0 * environment->composition.He_number_fraction /
+                       environment->composition.H_number_fraction) * n_nuclei * n_nuclei;
 
 #if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   energy_rate -= continuum_cooling_rate_thin(
       temperature, environment->rho_cgs, (double *) state->abund,
-      workspace->diagnostics_enabled);
+      workspace->diagnostics_enabled, environment->composition.He_number_fraction);
 #endif
 #if CHEMISTRY_METAL_LINE_COOLING_SD93
   energy_rate -= get_cooling_rate_SD93(environment->run->continuum_opacity_tables, temperature) * environment->metallicity *
@@ -135,10 +141,10 @@ int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const
   auto *workspace = &output;
   auto *remaining_time_s = &remaining;
 
-  set_high_temperature_ionization_state(*state);
+  set_high_temperature_ionization_state(*state, environment->composition);
 
   while(*remaining_time_s > 0.0) {
-    update_thermodynamic_state(state, &workspace->thermodynamics);
+    update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     const double temperature = workspace->thermodynamics.temperature;
     if(temperature < HIGH_TEMPERATURE_THRESHOLD)
       break;
@@ -208,41 +214,28 @@ ChemSolverPlan chemistry::Driver::select_solvers(double n_nuclei, double time_co
 
 ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double duration_s,
                                           ChemState &input, ChemWorkspace &output, int mode) const {
+  if(!env.run || !env.global || !(env.composition.H_number_fraction > 0.) ||
+     !(duration_s >= 0.) || !isfinite(duration_s) ||
+     (mode != 0 && mode != 1 && mode != 2))
+    return CHEMISTRY_STATUS_INVALID_ARGUMENT;
+
+  // The host has already resolved composition and charge for this cell.
+  const bool integrate = mode == 1;
   const auto *environment = &env;
   auto *state = &input;
   auto *workspace = &output;
 
-  if(environment->run == NULL || environment->global == NULL ||
-     !(duration_s >= 0.0) || !isfinite(duration_s) ||
-     (mode != 0 && mode != 1 && mode != 2))
-    return CHEMISTRY_STATUS_INVALID_ARGUMENT;
-
   ChemistryStatus ifunc;
   ChemistryStatus status = CHEMISTRY_STATUS_OK;
   workspace->status = CHEMISTRY_STATUS_OK;
-  /* Reconcile input composition once, before thermodynamics, rates and the
-   * old state used for chemical heating. This also covers direct core calls. */
-#ifdef CHEMISTRY_NORMALIZE_ABUNDANCES
-  status = chemistry_normalize_abundances(
-      state->abund, TGCHEM_NUM_ABUNDANCES, environment->metallicity);
-  if(status != CHEMISTRY_STATUS_OK)
-    return status;
-#else
-  /* Keep the existing charge-only reconstruction when normalization is off. */
-  const double neutral_electron =
-      chemistry_neutral_electron_abundance(state->abund);
-  if(!isfinite(neutral_electron) || neutral_electron < 0.0)
-    return CHEMISTRY_STATUS_INCOMPATIBLE_STATE;
-  state->abund[sELEC] = neutral_electron;
-#endif
   ChemStepData step;
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
   if(!(environment->run->fixed_temperature > 0) || environment->run->fixed_temperature > 1.e5 ||
      !isfinite(environment->run->fixed_temperature))
     return CHEMISTRY_STATUS_INVALID_ARGUMENT;
-  impose_fixed_temperature(*state, environment->run->fixed_temperature);
+  impose_fixed_temperature(*state, environment->run->fixed_temperature, environment->composition.He_number_fraction);
 #endif
-  update_thermodynamic_state(state, &workspace->thermodynamics);
+  update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
   double T_gas = workspace->thermodynamics.temperature;
   double dtime = duration_s;
   const double rho_cgs = environment->rho_cgs;
@@ -264,7 +257,7 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
     if(dtime <= 0.0)
       return CHEMISTRY_STATUS_OK;
 
-    update_thermodynamic_state(state, &workspace->thermodynamics);
+    update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     T_gas = workspace->thermodynamics.temperature;
   }
 
@@ -272,7 +265,7 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
   status = evaluate_timesteps(*environment, step, *state, *workspace);
   if(status != CHEMISTRY_STATUS_OK)
     return status;
-  if(mode==0 || mode ==2)
+  if(!integrate)
     return CHEMISTRY_STATUS_OK;
 
   if(workspace->diagnostics_enabled)
@@ -350,7 +343,7 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 	    }
 	  }
 
-	state->gamma = chemistry_gamma_from_abundances(state->abund, T_gas_in);
+	state->gamma = chemistry_gamma_from_abundances(state->abund, T_gas_in, environment->composition.He_number_fraction);
 
 #ifndef CHEMISTRY_FIXED_TEMPERATURE
 	/* Update temperature */
@@ -395,9 +388,9 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
     t_now += dt;
 
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
-    impose_fixed_temperature(*state, environment->run->fixed_temperature);
+    impose_fixed_temperature(*state, environment->run->fixed_temperature, environment->composition.He_number_fraction);
 #endif
-    update_thermodynamic_state(state, &workspace->thermodynamics);
+    update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     T_gas = workspace->thermodynamics.temperature;
 
 #if defined(CHEMISTRY_TEMPERATURE_MAX) && !defined(CHEMISTRY_FIXED_TEMPERATURE)
@@ -452,7 +445,7 @@ ChemistryStatus chemistry::Driver::evaluate_timesteps(const ChemEnvironment &env
   auto *state = &input;
   auto *workspace = &output;
 
-  update_thermodynamic_state(state, &workspace->thermodynamics);
+  update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
 
   workspace->evaluation.t_cool_rad = MAX_REAL_NUMBER;
   workspace->evaluation.t_cool_chem = MAX_REAL_NUMBER;
@@ -518,6 +511,64 @@ void chemistry::Driver::import_global_environment(const ChemistryStepContext &in
 #endif
 }
 
+// Resolve the public input exactly once. Numerical routines receive only
+// physical abundances, densities and the existing radiation/thermal inputs.
+ChemistryStatus chemistry::Driver::import_composition(const ChemistryCellEnvironment &cell,
+                                                     ChemEnvironment &env, ChemState &state)
+{
+  auto &c = env.composition;
+  if(cell.composition_mode == CHEMISTRY_COMPOSITION_DEFAULT) {
+    c = chemistry_default_composition(env.metallicity);
+#if defined(CHEMISTRY_METALLICITY) && !defined(CHEMISTRY_SPECIES_CARBON_OXYGEN)
+    // Legacy trace cooling used different C/H and O/H than the full network.
+    // Keep its multiplication order and its independent CI and CII terms.
+    const double nH = (env.rho_cgs / PROTONMASS) * c.H_number_fraction;
+    const double carbon_per_H = 0.927e-4, oxygen_per_H = 3.568e-4;
+    env.nCI = env.nCII = nH * carbon_per_H * env.metallicity;
+    env.nOI = nH * oxygen_per_H * env.metallicity;
+    c.C_number_fraction = c.H_number_fraction * carbon_per_H * env.metallicity;
+    c.O_number_fraction = c.H_number_fraction * oxygen_per_H * env.metallicity;
+#endif
+#ifdef CHEMISTRY_NORMALIZE_ABUNDANCES
+    return chemistry_normalize_abundances(state.abund, TGCHEM_NUM_ABUNDANCES, c);
+#endif
+  } else {
+    for(int j = 0; j < TGCHEM_NUM_ABUNDANCES; ++j)
+      if(j != sELEC && (!isfinite(state.abund[j]) || state.abund[j] < 0.))
+        return CHEMISTRY_STATUS_INVALID_ARGUMENT;
+
+    c = cell.composition;
+    if(cell.composition_mode == CHEMISTRY_COMPOSITION_SPECIES)
+      c = chemistry_collect_composition(env, state, TGCHEM_NUM_ABUNDANCES);
+    else if(cell.composition_mode != CHEMISTRY_COMPOSITION_ELEMENTS)
+      return CHEMISTRY_STATUS_INVALID_ARGUMENT;
+
+    if(!(c.H_number_fraction > 0.) || c.He_number_fraction < 0. ||
+       c.D_number_fraction < 0. || c.C_number_fraction < 0. ||
+       c.O_number_fraction < 0. ||
+       !isfinite(c.H_number_fraction + c.He_number_fraction +
+                 c.D_number_fraction + c.C_number_fraction +
+                 c.O_number_fraction))
+      return CHEMISTRY_STATUS_INVALID_ARGUMENT;
+
+    if(cell.composition_mode == CHEMISTRY_COMPOSITION_ELEMENTS) {
+      const auto status = chemistry_apply_element_totals(c, state);
+      if(status != CHEMISTRY_STATUS_OK) return status;
+    }
+#if defined(CHEMISTRY_METALLICITY) && !defined(CHEMISTRY_SPECIES_CARBON_OXYGEN)
+    const double n = env.rho_cgs / PROTONMASS;
+    env.nCI = 0.;
+    env.nCII = n * c.C_number_fraction;
+    env.nOI = n * c.O_number_fraction;
+#endif
+  }
+  const double electron = chemistry_neutral_electron_abundance(state.abund);
+  if(!isfinite(electron) || electron < 0.)
+    return CHEMISTRY_STATUS_INCOMPATIBLE_STATE;
+  state.abund[sELEC] = electron;
+  return CHEMISTRY_STATUS_OK;
+}
+
 void chemistry::Driver::import_cell_environment(const Model &model,
     const ChemGlobalStep &global_input, const ChemistryCellEnvironment &cell_input,
     ChemEnvironment &output)
@@ -525,7 +576,7 @@ void chemistry::Driver::import_cell_environment(const Model &model,
   const auto *global = &global_input;
   const auto *cell = &cell_input;
   auto *environment = &output;
-  memset(environment, 0, sizeof(*environment));
+  *environment = {};
   environment->run = &model.run();
   environment->global = global;
   environment->rho_cgs = cell->density_cgs;
@@ -595,9 +646,13 @@ ChemistryStatus chemistry::Driver::advance(const Model &model, const ChemistrySt
   core_workspace.diagnostics_enabled = cell->diagnostics_enabled;
 
   const double initial_thermal_energy = core_state.utherm_cgs;
-  ChemistryStatus status = advance(environment, duration_s, core_state, core_workspace, (int)options->mode);
+  ChemistryStatus status = import_composition(*cell, environment, core_state);
+  if(status != CHEMISTRY_STATUS_OK) return status;
+  status = advance(environment, duration_s, core_state, core_workspace, 1);
 
   if(status == CHEMISTRY_STATUS_OK) {
+    result->composition_mode = cell->composition_mode;
+    result->composition = chemistry_collect_composition(environment, core_state, N_SP);
     memcpy(state->abundances, core_state.abund,
            TGCHEM_NUM_ABUNDANCES * sizeof(*state->abundances));
     state->specific_thermal_energy_cgs = core_state.utherm_cgs;

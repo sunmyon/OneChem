@@ -1,32 +1,23 @@
 #ifndef CHEMISTRY_COMPOSITION_H
 #define CHEMISTRY_COMPOSITION_H
 
-/*
- * Abundances are particle counts per baryon mass unit:
- *
- *   abundance[i] = n_i / (rho / proton_mass).
- *
- * These values define the abundance ABI of this chemistry network.  They are
- * chemistry-owned constants, not host hydrodynamics inputs.
- */
-#define CHEMISTRY_HYDROGEN_NUCLEI_PER_BARYON 0.76
-#define CHEMISTRY_HELIUM_NUCLEI_PER_BARYON 0.0625
-#define CHEMISTRY_DEUTERIUM_NUCLEI_PER_BARYON 2.25e-5
-#define CHEMISTRY_DEUTERIUM_TO_HYDROGEN_RATIO 3.e-5
-
+/* Number of nuclei per rho / proton_mass, including nuclei in molecules.
+ * These are neither mass fractions nor ratios relative to hydrogen. */
 typedef struct ChemistryComposition {
-  double hydrogen_nuclei_per_baryon;
-  double helium_nuclei_per_baryon;
-  double deuterium_nuclei_per_baryon;
+  double H_number_fraction;
+  double He_number_fraction;
+  double D_number_fraction;
+  double C_number_fraction;
+  double O_number_fraction;
 } ChemistryComposition;
 
-static inline ChemistryComposition chemistry_default_composition(void)
+/* Legacy DEFAULT input. Z is in solar units. */
+static inline ChemistryComposition chemistry_default_composition(double metallicity)
 {
-  const ChemistryComposition composition = {
-      CHEMISTRY_HYDROGEN_NUCLEI_PER_BARYON,
-      CHEMISTRY_HELIUM_NUCLEI_PER_BARYON,
-      CHEMISTRY_DEUTERIUM_NUCLEI_PER_BARYON};
-  return composition;
+  ChemistryComposition c = {0.76, 0.0625, 2.25e-5, 0., 0.};
+  c.C_number_fraction = c.H_number_fraction * 3.16e-4 * metallicity;
+  c.O_number_fraction = c.H_number_fraction * 5.75e-4 * metallicity;
+  return c;
 }
 
 #endif

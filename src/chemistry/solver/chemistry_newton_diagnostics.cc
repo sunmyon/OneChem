@@ -176,7 +176,7 @@ static void print_failure_input(const ChemEnvironment *environment,
 
   for (int species = 0; species < N_SP; species++) {
     printf("x0_%s=%.17g\n", chemistry_species_definition(static_cast<SPECIES>(species))->name,
-           input_state->abund[species] / XH);
+           input_state->abund[species] / environment->composition.H_number_fraction);
   }
 
   printf("CHEM_FAILURE_INPUT_END\n");

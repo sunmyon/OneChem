@@ -23,10 +23,10 @@ FixedRateProblem::FixedRateProblem(
       environment_(environment), step_(step), initial_(initial), rates_(rates),
       temperature_(temperature), duration_(duration),
       nuclei_density_(environment.rho_cgs / PROTONMASS),
-      hydrogen_density_(XH * nuclei_density_) {
+      hydrogen_density_(environment.composition.H_number_fraction * nuclei_density_) {
   environment_.run = &run_;
   environment_.global = &global_;
-  valid_ = seed_.prepare(&initial_, &rates_, hydrogen_density_, reference_);
+  valid_ = seed_.prepare(&initial_, &rates_, hydrogen_density_, reference_, environment.composition);
 }
 
 void FixedRateProblem::evaluate_rhs(const double *abundance, double *rhs,
@@ -212,7 +212,6 @@ private:
 
 bool NewtonSession::prepare_basin(){
   const double nH = problem_.hydrogen_density();
-  const double metallicity = problem_.environment().metallicity;
   const ChemRates *rates = &problem_.rates();
   auto *system = &system_;
   auto *newton = &control_;
@@ -220,7 +219,7 @@ bool NewtonSession::prepare_basin(){
 
   if(newton->reset != CHEM_NEWTON_RESET_NONE){
     chemistry_newton_apply_deterministic_reset(
-        newton->reset, metallicity, system->initial_abundance,
+        newton->reset, system->composition, system->initial_abundance,
         system->abundance);
 
     reselect_chart();
@@ -342,7 +341,6 @@ NewtonStepOutcome NewtonSession::finish_step(NewtonIterationData *iteration_data
 
 NewtonBasinOutcome NewtonSession::recover_basin(){
   const double nH = problem_.hydrogen_density();
-  const double metallicity = problem_.environment().metallicity;
   const ChemRates *rates = &problem_.rates();
   auto *system = &system_;
   auto *newton = &control_;
@@ -359,7 +357,7 @@ NewtonBasinOutcome NewtonSession::recover_basin(){
 
   if(newton->allow_restarts && newton->iteration < newton->max_iterations){
     int found_random_guess = chemistry_find_random_newton_guess(
-        nH, metallicity, system->initial_abundance, system->abundance,
+        nH, system->composition, system->initial_abundance, system->abundance,
         rates, &system->conservation, &newton->random_state,
         &newton->iteration, newton->max_iterations,
         &newton->random_restart_count);

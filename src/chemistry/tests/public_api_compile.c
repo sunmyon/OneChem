@@ -3,7 +3,7 @@
 static void use_public_types(void)
 {
   ChemistryConfig config = {CHEMISTRY_ABI_VERSION, NULL, 0.1, 0};
-  ChemistryComposition composition = chemistry_default_composition();
+  ChemistryComposition composition = chemistry_default_composition(0.);
   ChemistryGlobalEnvironment global = {0};
   ChemistryStepContext step = {0};
   ChemistryCellEnvironment cell = {0};
@@ -12,6 +12,10 @@ static void use_public_types(void)
   ChemistryState state = {0};
   ChemistryResult result = {0};
 
+  cell.composition_mode = CHEMISTRY_COMPOSITION_ELEMENTS;
+  cell.composition = composition;
+  result.composition_mode = cell.composition_mode;
+  result.composition = cell.composition;
   (void)config;
   (void)composition;
   (void)global;
