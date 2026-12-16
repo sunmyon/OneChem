@@ -242,19 +242,20 @@ void photoionization_bins_prepare(const PhotoionizationBinTables *tables,
   coefficients->initialized = 1;
 }
 
-void photoionization_bins_evaluate_prepared(
+template<int Transitions>
+static inline void evaluate_primary(
     const PhotoionizationBinCoefficients *coefficients,
     double radius_squared_cm2, int absorber_count,
     const double tau_near[PHOTOIONIZATION_ABSORBER_COUNT],
     const double delta_tau[PHOTOIONIZATION_ABSORBER_COUNT],
-    double rate[PHOTOIONIZATION_TRANSITION_COUNT],
-    double heating[PHOTOIONIZATION_TRANSITION_COUNT])
+    double rate[Transitions],
+    double heating[Transitions])
 {
   int group, transition, absorber;
   double weights[PHOTOIONIZATION_GROUP_COUNT];
   double near_clamped[PHOTOIONIZATION_ABSORBER_COUNT];
   double delta_clamped[PHOTOIONIZATION_ABSORBER_COUNT];
-  for(transition = 0; transition < PHOTOIONIZATION_TRANSITION_COUNT; transition++) {
+  for(transition = 0; transition < Transitions; transition++) {
     rate[transition] = 0.0;
     heating[transition] = 0.0;
   }
@@ -284,18 +285,42 @@ void photoionization_bins_evaluate_prepared(
   /* Keep transcendental calls out of the accumulation loop. Local sums avoid
      aliasing with the coefficient/output arrays and repeated output stores.
      Retain the original group order for each transition. */
-  double rate_sum[PHOTOIONIZATION_TRANSITION_COUNT] = {0.0};
-  double heating_sum[PHOTOIONIZATION_TRANSITION_COUNT] = {0.0};
+  double rate_sum[Transitions] = {0.0};
+  double heating_sum[Transitions] = {0.0};
   for(group = 0; group < PHOTOIONIZATION_GROUP_COUNT; group++) {
-    for(transition = 0; transition < PHOTOIONIZATION_TRANSITION_COUNT; transition++) {
+    for(transition = 0; transition < Transitions; transition++) {
       rate_sum[transition] += weights[group] * coefficients->rate[group][transition];
       heating_sum[transition] += weights[group] * coefficients->heating[group][transition];
     }
   }
-  for(transition = 0; transition < PHOTOIONIZATION_TRANSITION_COUNT; transition++) {
+  for(transition = 0; transition < Transitions; transition++) {
     rate[transition] = rate_sum[transition];
     heating[transition] = heating_sum[transition];
   }
+}
+
+void photoionization_bins_evaluate_prepared(
+    const PhotoionizationBinCoefficients *coefficients,
+    double radius_squared_cm2, int absorber_count,
+    const double tau_near[PHOTOIONIZATION_ABSORBER_COUNT],
+    const double delta_tau[PHOTOIONIZATION_ABSORBER_COUNT],
+    double rate[PHOTOIONIZATION_TRANSITION_COUNT],
+    double heating[PHOTOIONIZATION_TRANSITION_COUNT])
+{
+  evaluate_primary<PHOTOIONIZATION_TRANSITION_COUNT>(coefficients, radius_squared_cm2, absorber_count,
+      tau_near, delta_tau, rate, heating);
+}
+
+void photoionization_bins_evaluate_hhe(
+    const PhotoionizationBinCoefficients *coefficients,
+    double radius_squared_cm2, int absorber_count,
+    const double tau_near[PHOTOIONIZATION_ABSORBER_COUNT],
+    const double delta_tau[PHOTOIONIZATION_ABSORBER_COUNT],
+    double rate[PHOTOIONIZATION_HHE_COUNT],
+    double heating[PHOTOIONIZATION_HHE_COUNT])
+{
+  evaluate_primary<PHOTOIONIZATION_HHE_COUNT>(coefficients, radius_squared_cm2, absorber_count,
+      tau_near, delta_tau, rate, heating);
 }
 
 /* Compatibility entry point for callers that do not retain source coefficients. */

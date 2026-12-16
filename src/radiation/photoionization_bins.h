@@ -40,6 +40,8 @@ typedef struct {
   int initialized;
 } PhotoionizationBinCoefficients;
 
+enum { PHOTOIONIZATION_HHE_COUNT = PHOTOIONIZATION_HEII + 1 };
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -54,6 +56,14 @@ void photoionization_bins_evaluate_prepared(
     const double delta_tau[PHOTOIONIZATION_ABSORBER_COUNT],
     double rate[PHOTOIONIZATION_TRANSITION_COUNT],
     double heating[PHOTOIONIZATION_TRANSITION_COUNT]);
+/* Only HI, HeI and HeII. The coefficient table retains its full layout. */
+void photoionization_bins_evaluate_hhe(
+    const PhotoionizationBinCoefficients *coefficients,
+    double radius_squared_cm2, int absorber_count,
+    const double tau_near[PHOTOIONIZATION_ABSORBER_COUNT],
+    const double delta_tau[PHOTOIONIZATION_ABSORBER_COUNT],
+    double rate[PHOTOIONIZATION_HHE_COUNT],
+    double heating[PHOTOIONIZATION_HHE_COUNT]);
 
 double photoionization_threshold_energy(enum PhotoionizationTransition transition);
 double photoionization_cross_section(enum PhotoionizationTransition transition,
