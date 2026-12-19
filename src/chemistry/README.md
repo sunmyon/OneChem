@@ -168,6 +168,34 @@ Initialization loads all required data; evaluation performs no lazy file I/O.
 Feature selection and species layout remain compile-time choices, which must
 match between the host and core.
 
+### Low-temperature continuum emission
+
+With `CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA`, the optically thin coefficients
+follow [Matsukoba et al., Appendix A](https://arxiv.org/pdf/1901.00007#page=12)
+in their fit range (500 to 20000 K, starting at 900 K for H-minus free-free).
+The previous high-temperature extrapolation is unchanged.
+
+At and below 100 K the H and H-minus photon energies include the binding
+energies credited by the chemical update (13.598 and 0.78 eV in this network).
+They multiply the forward radiative capture rates, so nonradiative changes in
+abundance do not generate recombination photons. H uses the ratio of cooling
+to recombination coefficients from [Hui & Gnedin, Appendix A](https://arxiv.org/pdf/astro-ph/9612232#page=28)
+for the electron kinetic energy. H-minus uses the Maxwellian capture-weighted
+mean derived from the temperature dependence of reaction 7. The chemical
+update omits helium binding energy, so He cooling includes only thermal losses.
+He II uses $k_B T$ per recombination, an extrapolation at these temperatures.
+He III uses hydrogenic scaling. The continuum escape factor still applies.
+
+Between 100 and 500 K a cubic weight in log temperature joins the capture
+model to the existing coefficients. This preserves the calibrated fits but
+does not enforce cancellation of binding energy in the transition or above.
+For example at 200 K the Case B H continuum carries about 74% of the binding
+energy credited by recombination. Below their fit ranges H free-free uses a
+constant Gaunt factor and H-minus free-free and both collision-induced
+emission terms use power laws matched to the boundary value and log slope.
+These are low-temperature approximations. The raw collision-induced emission
+polynomials rise rapidly as temperature decreases below their minima.
+
 ## Host integration and verification
 
 The native calling contract is documented in

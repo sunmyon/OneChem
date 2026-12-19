@@ -53,6 +53,45 @@ static_assert(std::is_const<std::remove_pointer_t<decltype(ChemRunView::network)
 int main(int argc, char **argv)
 {
   CHECK(argc == 4);
+#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
+  // Isolate each incoming pair at unit number density. At low T capture
+  // removes its binding energy plus order kT, never less than the binding.
+  const auto thin = [](double T, const double *y, const double *rates) {
+    return continuum_cooling_rate_thin(T, PROTONMASS, y, 0, 0., rates);
+  };
+  double rates[CHEM_RATE_COUNT]{};
+  rates[2] = 1.e-11;
+  rates[7] = 1.e-16;
+  for(double T : {3., 10., 50., 100.}) {
+    double y[N_SP]{};
+    y[sELEC] = y[sHII] = 1.;
+    const double H = thin(T, y, rates) / rates[2] - chemistry::hydrogen_binding;
+    CHECK(H > 0. && H < 2.*BOLTZMANN*T);
+    y[sHII] = 0.;
+    y[sHI] = 1.;
+    const double HM = thin(T, y, rates) / rates[7] - chemistry::hminus_binding;
+    CHECK(HM > 0. && HM < 4.*BOLTZMANN*T);
+    CHECK(continuum_cooling_rate_thin_Lambda(T) > 0.);
+  }
+  double molecule[N_SP]{};
+  molecule[sH2I] = 1.;
+  double previous = 0.;
+  for(double T : {1., 5., 10., 50., 100., 200., 500.}) {
+    const double cie = thin(T, molecule, nullptr);
+    CHECK(cie > previous && cie < 1.e-36);
+    previous = cie;
+  }
+  for(double T : {100., 500., 900.}) {
+    for(int species : {sHI, sHII, sH2I}) {
+      double y[N_SP]{};
+      y[species] = y[sELEC] = 1.;
+      const double left = thin(std::nextafter(T, 0.), y, nullptr);
+      const double right = thin(std::nextafter(T, 2.*T), y, nullptr);
+      CHECK(left > 0. && std::abs(right / left - 1.) < 1.e-11);
+    }
+  }
+#endif
+
 #if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA && CHEMISTRY_HELIUM_COOLING
   // Isolate the He recombination term and the H-minus terms independently:
   // enabling helium must not overwrite the H-minus fit coefficients.

@@ -10,6 +10,7 @@
 #include "chemistry_types.h"
 #include "chemistry_tables.h"
 #include "cooling_func.h"
+#include "forward_rates.h"
 
 
 double C0[6]={152.519  ,     49.534,   -118.858 ,     92.536 ,    -34.194 ,    4.982  };
@@ -1147,7 +1148,8 @@ class ContinuumEmission final {
 public:
   static double lambda(double temperature);
   static double cooling(double temperature, double density,
-                        const double *abundances, int diagnostics_enabled, double helium);
+                        const double *abundances, int diagnostics_enabled, double helium,
+                        const double *forward);
   static int output();
 private:
 enum ContCooling{
@@ -1178,72 +1180,95 @@ enum ContCooling{
 
     return A_Cont;
   }();
+  static double fit(int i, double log_T);
+  struct Emission {
+    double f[N_reaction];
+#if CHEMISTRY_HELIUM_COOLING
+    double HeII_fb, He_ff;
+#endif
+  };
+  static Emission emissivities(double T, const double *forward);
 };
 
-double ContinuumEmission::lambda(double T_gas){
-  if(T_gas < 100.) return 0.;
-
-  /************* DEBUGGING... [CHON200417] **************/
-  double fac = 1.;
-  if(T_gas > 1.e6){
-    fac = sqrt(T_gas / 1.e6);
-    T_gas = 1.e6;
+// Matsukoba et al. (2019), Appendix A. Below the fit range continue the
+// free-free and collision-induced coefficients as power laws. In particular
+// the CIE quartics turn up towards low T even with the high-T cap in place.
+double ContinuumEmission::fit(int i, double log_T) {
+  const auto &a = A_Cont[i];
+  const double lower = log10(i == cHM_ff ? 900. : 500.);
+  const double x = fmax(log_T, lower);
+  const double x2 = x * x, x3 = x2 * x, x4 = x3 * x;
+  double y = a[0] + a[1]*x + a[2]*x2 + a[3]*x3 + a[4]*x4;
+  if(log_T < lower) {
+    // Constant Gaunt factor for bremsstrahlung, log-tangent for CIE and H- ff.
+    const double slope = i == cH_ff ? 0.5 : a[1] + 2*a[2]*x + 3*a[3]*x2 + 4*a[4]*x3;
+    y += slope * (log_T - lower);
   }
+  if(i == cH2H2_CIE || i == cH2He_CIE)
+    y = fmin(y, -34.);
+  return pow(10., y);
+}
 
-  double log_T  = log10(T_gas);
-  double log_T2 = log_T  * log_T;
-  double log_T3 = log_T2 * log_T;
-  double log_T4 = log_T3 * log_T;
+// Kinetic energy lost per recombination, Hui & Gnedin (1997), Appendix A.
+// Use the cooling/rate ratio so even the tabulated reaction rate is respected.
+static double hydrogen_recombination_energy(double T) {
+  const double x = 315614. / T;
+#if CHEMISTRY_CASE_B
+  const double alpha = 2.753e-14 * pow(x, 1.5) / pow(1. + pow(x/2.740, 0.407), 2.242);
+  const double loss = 3.435e-30 * T * pow(x, 1.97) / pow(1. + pow(x/2.25, 0.376), 3.72);
+#else
+  const double alpha = 1.269e-13 * pow(x, 1.503) / pow(1. + pow(x/0.522, 0.470), 1.923);
+  const double loss = 1.778e-29 * T * pow(x, 1.965) / pow(1. + pow(x/0.541, 0.502), 2.697);
+#endif
+  return loss / alpha;
+}
 
-  double f[N_reaction];
+// Per steradian. The chemical energy update credits H and H- binding
+// energy, but not He binding energy. Only radiative reactions emit here.
+ContinuumEmission::Emission ContinuumEmission::emissivities(double T, const double *forward) {
+  Emission emission{};
+  auto &f = emission.f;
+  const double log_T = log10(T);
+  for(int i = 0; i < N_reaction; ++i)
+    f[i] = fit(i, log_T);
+  if(T >= 500.) return emission;
 
-  for(int i=0;i<N_reaction;i++){
-    f[i] = A_Cont[i][0] + A_Cont[i][1] * log_T
-      + A_Cont[i][2] * log_T2 + A_Cont[i][3] * log_T3 + A_Cont[i][4] * log_T4;
-  }
+  // Match to the calibrated fits at 500 K without a jump in value or slope.
+  const double x = fmax(0., (log_T - 2.) / log10(5.));
+  const double warm = x*x*(3. - 2.*x);
+  const double cold = (1. - warm) / (4. * M_PI);
+  const auto k = [=](int j) { return forward ? forward[j] : forward_rate_table[j](T); };
+  f[cH_fb] = warm*f[cH_fb] + cold*k(2)*(chemistry::hydrogen_binding + hydrogen_recombination_energy(T));
+  // Maxwellian capture weights electron energy by sigma*v. The mean is
+  // kT (3/2 + d ln k7 / d ln T) with the selected attachment rate.
+#if CHEMISTRY_ENZO
+  const double slope = 0.8779;
+#elif CHEMISTRY_O05
+  const double slope = 0.928 - T/16200.;
+#else
+  const double slope = 0.762 + 2.*0.1523*log_T - 3.*0.03274*log_T*log_T;
+#endif
+  f[cHM_fb] = warm*f[cHM_fb] + cold*k(7)*(chemistry::hminus_binding + (1.5 + slope)*BOLTZMANN*T);
+#if CHEMISTRY_HELIUM_COOLING
+  f[cHeI_fb] = warm*f[cHeI_fb] + cold*k(4)*BOLTZMANN*T;
+  emission.HeII_fb = cold*k(6)*4.*hydrogen_recombination_energy(T/4.);
+  emission.He_ff = (1. - warm)*f[cH_ff];
+#endif
+  return emission;
+}
 
-  if(f[cH2H2_CIE] > -34)
-    f[cH2H2_CIE] = -34;
-
-  if(f[cH2He_CIE] > -34)
-    f[cH2He_CIE] = -34;
-
-  double Lambda = 4 * M_PI * (pow(10., f[cH_fb]) +  pow(10., f[cHM_ff]));
-  Lambda *= fac;
-
-  return Lambda;
+double ContinuumEmission::lambda(double T_gas) {
+  const double fac = T_gas > 1.e6 ? sqrt(T_gas / 1.e6) : 1.;
+  const auto emission = emissivities(fmin(T_gas, 1.e6), nullptr);
+  return 4 * M_PI * (emission.f[cH_fb] + emission.f[cHM_ff]) * fac;
 }
 
 double ContinuumEmission::cooling(double T_gas, double rho_cgs,
-                                   const double *abund,
-                                   int diagnostics_enabled, double helium){
-  if(T_gas < 100.) return 0.;
-
-  /************* DEBUGGING... [CHON200417] **************/
-  double fac = 1.;
-  if(T_gas > 1.e6){
-    fac = sqrt(T_gas / 1.e6);
-    T_gas = 1.e6;
-  }
-
-  double log_T  = log10(T_gas);
-  double log_T2 = log_T  * log_T;
-  double log_T3 = log_T2 * log_T;
-  double log_T4 = log_T3 * log_T;
-
-  double f[N_reaction];
-
-  //printf("T_gas=%g\n", T_gas);
-  for(int i=0;i<N_reaction;i++){
-    f[i] = A_Cont[i][0] + A_Cont[i][1] * log_T
-      + A_Cont[i][2] * log_T2 + A_Cont[i][3] * log_T3 + A_Cont[i][4] * log_T4;
-  }
-
-  if(f[cH2H2_CIE] > -34)
-    f[cH2H2_CIE] = -34;
-
-  if(f[cH2He_CIE] > -34)
-    f[cH2He_CIE] = -34;
+                                   const double *abund, int diagnostics_enabled,
+                                   double helium, const double *forward) {
+  const double fac = T_gas > 1.e6 ? sqrt(T_gas / 1.e6) : 1.;
+  const auto emission = emissivities(fmin(T_gas, 1.e6), forward);
+  const auto &f = emission.f;
 
   double n_nuclei  = rho_cgs/PROTONMASS;
 
@@ -1255,6 +1280,7 @@ double ContinuumEmission::cooling(double T_gas, double rho_cgs,
   double n_HeI  = n_nuclei * abund[sHeI];
 #if CHEMISTRY_HELIUM_COOLING
   double n_HeII = n_nuclei * abund[sHeII];
+  double n_HeIII = n_nuclei * abund[sHeIII];
 #endif
 #else
   double n_HeI  = n_nuclei * helium;
@@ -1263,26 +1289,28 @@ double ContinuumEmission::cooling(double T_gas, double rho_cgs,
 
 
   double lambda_tot_thin = 4 * M_PI *
-    ( pow(10., f[cH_fb] ) * n_HII * n_elec +
-      pow(10., f[cHM_fb]) * n_HI  * n_elec +
+    ( f[cH_fb] * n_HII * n_elec +
+      f[cHM_fb] * n_HI  * n_elec +
 #if CHEMISTRY_HELIUM_COOLING
-      pow(10., f[cHeI_fb]) * n_HeII* n_elec +
+      f[cHeI_fb] * n_HeII * n_elec +
+      emission.HeII_fb * n_HeIII * n_elec +
+      emission.He_ff * (n_HeII + 4.*n_HeIII) * n_elec +
 #endif
-      pow(10., f[cHM_ff]) * n_HI  * n_elec +
-      pow(10., f[cH_ff]) * n_HII * n_elec +
-      pow(10., f[cH2H2_CIE]) * n_H2I * n_H2I +
-      pow(10., f[cH2He_CIE]) * n_H2I * n_HeI
+      f[cHM_ff] * n_HI  * n_elec +
+      f[cH_ff] * n_HII * n_elec +
+      f[cH2H2_CIE] * n_H2I * n_H2I +
+      f[cH2He_CIE] * n_H2I * n_HeI
       );
 
 #if CHEMISTRY_DEBUG
   if(diagnostics_enabled)
     printf("cool_rate_cont=%g %g %g %g %g %g\n"
-	   , pow(10, f[cH_fb] ) * n_HII * n_elec
-	   , pow(10, f[cHM_fb] ) * n_HI * n_elec
-	   , pow(10, f[cHM_ff]) * n_HI * n_elec
-	   , pow(10, f[cH_ff])  * n_HII * n_elec
-	   , pow(10, f[cH2H2_CIE]) * n_H2I * n_H2I
-	   , pow(10, f[cH2He_CIE]) * n_HeI * n_H2I
+	   , f[cH_fb] * n_HII * n_elec
+	   , f[cHM_fb] * n_HI * n_elec
+	   , f[cHM_ff] * n_HI * n_elec
+	   , f[cH_ff]  * n_HII * n_elec
+	   , f[cH2H2_CIE] * n_H2I * n_H2I
+	   , f[cH2He_CIE] * n_HeI * n_H2I
 	 );
 #endif
 
@@ -1335,8 +1363,9 @@ double continuum_cooling_rate_thin_Lambda(double temperature) {
   return ContinuumEmission::lambda(temperature);
 }
 double continuum_cooling_rate_thin(double temperature, double density,
-                                   const double *abundances, int diagnostics_enabled, double helium) {
-  return ContinuumEmission::cooling(temperature, density, abundances, diagnostics_enabled, helium);
+                                   const double *abundances, int diagnostics_enabled, double helium,
+                                   const double *forward) {
+  return ContinuumEmission::cooling(temperature, density, abundances, diagnostics_enabled, helium, forward);
 }
 int output_cooling_rate(void) { return ContinuumEmission::output(); }
 

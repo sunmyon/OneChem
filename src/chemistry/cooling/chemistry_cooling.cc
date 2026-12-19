@@ -295,7 +295,8 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 #endif
 #if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   edot_cont = -continuum_cooling_rate_thin(
-      T_gas, rho_gas, state->abund, work->diagnostics_enabled, composition.He_number_fraction);
+      T_gas, rho_gas, state->abund, work->diagnostics_enabled, composition.He_number_fraction,
+      work->rates.forward);
 #else
   double edot_reHI    = -reHII*  state->abund[sHII] * state->abund[sELEC] * n_nuclei*n_nuclei;
   double edot_CIE     = -cie  *  state->abund[sH2I] * state->abund[sH2I]  * n_nuclei*n_nuclei;
@@ -681,7 +682,7 @@ ChemistryStatus chemistry::CoolingEvaluator::chemical(double dt, const double *a
 #endif
     edot_H2form = edot_H2form_HM + edot_H2form_3body + edot_H2form_dust;
 
-    edot_ciHI   = -13.598 * eV_to_erg * work->rates.forward[1] * n_HI * n_elec;
+    edot_ciHI   = -chemistry::hydrogen_binding * work->rates.forward[1] * n_HI * n_elec;
 #ifdef CHEMISTRY_SPECIES_HELIUM
     edot_ciHeI  = -24.587 * eV_to_erg * work->rates.forward[3] * n_HeI  * n_elec;
     edot_ciHeII = -54.416 * eV_to_erg * work->rates.forward[5] * n_HeII * n_elec;
@@ -716,15 +717,15 @@ ChemistryStatus chemistry::CoolingEvaluator::chemical(double dt, const double *a
       edot_H2form_dust = eV_to_erg * work->rates.forward[51] * n_HI * (0.2 + 4.28/ (1. + n_crit/n_nuclei));
       edot_H2form_3body = 4.48 * eV_to_erg * ( ( work->rates.forward[55]*n_HI + work->rates.forward[57]*n_H2I ) * n_HI * n_HI
 					       - ( work->rates.forward[11]*n_HI + work->rates.forward[58]*n_H2I) * n_H2I );
-      edot_HMform = 0.78 * eV_to_erg * d_abundance[sHM]  * n_nuclei / dt;
+      edot_HMform = chemistry::hminus_binding * d_abundance[sHM]  * n_nuclei / dt;
     }else{
       edot_H2form = edot_H2form_3body = 4.48 * eV_to_erg * d_abundance[sH2I] * n_nuclei / dt;
-      edot_HMform = 0.78 * eV_to_erg * d_abundance[sHM]  * n_nuclei / dt;
+      edot_HMform = chemistry::hminus_binding * d_abundance[sHM]  * n_nuclei / dt;
     }
 
-    edot_ciHI   = -13.598 * eV_to_erg * d_abundance[sHII]    * n_nuclei / dt;
+    edot_ciHI   = -chemistry::hydrogen_binding * d_abundance[sHII]    * n_nuclei / dt;
 #ifdef IONIZING_PHOTON
-    edot_ciHI_EUV = 13.598 * eV_to_erg * work->rates.forward[22] * n_HI;
+    edot_ciHI_EUV = chemistry::hydrogen_binding * work->rates.forward[22] * n_HI;
     edot_ciHI  += edot_ciHI_EUV;
 #endif
 
