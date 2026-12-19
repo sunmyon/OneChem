@@ -456,6 +456,18 @@ $(BUILDDIR)/%.o: %.cc $(INCL)
 check-energy-replay:
 	sh tests/replay/run_energy_step_replay.sh
 
+.PHONY: check-energy-rejection
+check-energy-rejection:
+	@mkdir -p $(BUILDDIR)
+	$(CXX) -std=c++17 -O2 -Isrc $(CHEMISTRY_INCLUDE_FLAGS) \
+	  -DCHEMISTRY_PORTABLE -DCHEMISTRY_METALLICITY -DCHEMISTRY_SPECIES_HELIUM \
+	  -DCHEMISTRY_ENERGY_IMPLICIT -DCHEMISTRY_HYBRID_IMPLICIT -DCHEMISTRY_IMPLICIT \
+	  -DIONIZING_PHOTON -DCHEMISTRY_LW_RADIATION -DLW_RADIATION_LOCAL \
+	  -include src/chemistry/chemistry_build_config.h \
+	  tests/replay/energy_rejection.cc $(CHEMISTRY_PORTABLE_CORE_SOURCES) \
+	  $(LDFLAGS) $(LAPACK_LIBS) -o $(BUILDDIR)/energy_rejection
+	$(BUILDDIR)/energy_rejection
+
 $(BUILDDIR)/initialization_regression: $(BUILDDIR)/src/chemistry/tests/initialization_regression.o $(filter-out $(BUILDDIR)/src/standalone/main.o,$(OBJDIR_OBJS))
 	$(LINKER) $(LINKFLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
 

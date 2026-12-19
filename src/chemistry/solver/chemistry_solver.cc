@@ -167,8 +167,7 @@ ChemistryStatus chemistry::EnergySolver::solve(const ChemEnvironment &env, const
 
   int iter = 0, ITER_reset = 30;
   double denom=0., err, err_chem;
-  double final_chemistry_error = 1.0;
-  int final_evaluation_available = 0;
+  bool final_evaluation_valid = false;
   double e_new;
   double T_gas_init, T_old, T_new, dT, d_T;
   const double T_max=1.e6, T_min=0.1;
@@ -461,47 +460,28 @@ ChemistryStatus chemistry::EnergySolver::solve(const ChemEnvironment &env, const
   }
 #endif
 
-  final_chemistry_error = commit_residual(problem, state, work, T_new, &e_new, &g);
-  final_evaluation_available = 1;
-  state->utherm_cgs = e_new;
+  // The secant step tests the previous temperature. The chemistry solve
+  // at the proposed temperature can still fail and return NaN for e and g.
+  err_chem = commit_residual(problem, state, work, T_new, &e_new, &g);
+  final_evaluation_valid = err_chem < 1.e-4 && isfinite(e_new) && isfinite(g);
 
  END:;
-  double normalized_energy_residual = final_evaluation_available ?
+#ifndef CHEMISTRY_INTERMEDIATE_EQUILIBRIUM
+  const double normalized_energy_residual = final_evaluation_valid ?
       fabs(g) / dmax(dmax(fabs(e_new), fabs(state_old.utherm_cgs)), 1.0) :
       MAX_REAL_NUMBER;
-#ifndef CHEMISTRY_INTERMEDIATE_EQUILIBRIUM
   if(chemistry_solver == CHEMISTRY_SOLVER_IMPLICIT &&
-     (err > 1.e-4 || !final_evaluation_available ||
-      final_chemistry_error >= 1.e-4 ||
+     (err > 1.e-4 || !final_evaluation_valid ||
       normalized_energy_residual >= ENERGY_GROSS_RESIDUAL_FACTOR)) {
-    ChemState normal_state = *state;
-    ChemWorkspace normal_workspace = *work;
-    double normal_temperature = T_new;
-    double normal_energy = e_new;
-    double normal_residual = g;
-    double normal_error = err;
     ChemState continuation_state;
     ChemWorkspace continuation_workspace;
-    double continuation_temperature, continuation_energy,
-           continuation_residual;
-    if(solve_continuation(problem, &state_old, &work_old, T_gas_init, T_min, T_max, &continuation_state, &continuation_workspace, &continuation_temperature, &continuation_energy, &continuation_residual)) {
+    if(solve_continuation(problem, &state_old, &work_old, T_gas_init, T_min, T_max,
+                          &continuation_state, &continuation_workspace, &T_new, &e_new, &g)) {
       *state = continuation_state;
       restore_workspace(work, &continuation_workspace);
-      state->utherm_cgs = continuation_energy;
-      T_new = continuation_temperature;
-      e_new = continuation_energy;
-      g = continuation_residual;
       err = fabs(g) /
           dmax(dmax(fabs(e_new), fabs(state_old.utherm_cgs)), 1.0);
-      final_chemistry_error = work->evaluation.err_chem;
-      final_evaluation_available = 1;
-    } else {
-      *state = normal_state;
-      restore_workspace(work, &normal_workspace);
-      T_new = normal_temperature;
-      e_new = normal_energy;
-      g = normal_residual;
-      err = normal_error;
+      final_evaluation_valid = true;
     }
   }
 #endif
@@ -515,17 +495,17 @@ ChemistryStatus chemistry::EnergySolver::solve(const ChemEnvironment &env, const
     return CHEMISTRY_STATUS_NOT_CONVERGED;
   }
 
-  if(err > 1.0e-4 || work->diagnostics_enabled){
+  const bool converged = final_evaluation_valid && err <= 1.e-4;
+  if(!converged || work->diagnostics_enabled){
     printf("%s err=%g id=%d T_old=%g T_new=%g\n",
-	   err > 1.0e-4 ? "not converged(in energy)." : "converged(in energy diagnostic).",
+	   converged ? "converged(in energy diagnostic)." : "not converged(in energy).",
 	   err, environment->ID, T_gas_init, T_new);
     chemistry_print_rerun_line(environment, rho_gas / PROTONMASS, T_gas_init,
                                dt, &state_old);
   }
 
-  if(err > 1.0e-4){
-    if(chemistry_solver == CHEMISTRY_SOLVER_IMPLICIT &&
-       (!final_evaluation_available || final_chemistry_error >= 1.e-4)) {
+  if(!converged){
+    if(chemistry_solver == CHEMISTRY_SOLVER_IMPLICIT && !final_evaluation_valid) {
       ChemState diagnostic_state = state_old;
       ChemWorkspace diagnostic_workspace = work_old;
       double diagnostic_energy, diagnostic_residual;
@@ -542,6 +522,7 @@ ChemistryStatus chemistry::EnergySolver::solve(const ChemEnvironment &env, const
     return CHEMISTRY_STATUS_NOT_CONVERGED;
   }
 
+  state->utherm_cgs = e_new;
 #ifdef CHEMISTRY_PROFILE
   profile_end(CHEM_PROFILE_ENERGY_SOLVER, profile_timer);
 #endif
@@ -706,7 +687,7 @@ int chemistry::EnergySolver::evaluate_energy_continuation_point(const EnergyInpu
     chemistry_error = residual_with_guess(problem, &point->state, &point->workspace, temperature, &point->energy, &point->residual, newton_guess, 1000);
   else
     chemistry_error = commit_residual(problem, &point->state, &point->workspace, temperature, &point->energy, &point->residual);
-  if(chemistry_error >= 1.e-4 || !isfinite(point->energy) ||
+  if(!(chemistry_error < 1.e-4) || !isfinite(point->energy) ||
      !isfinite(point->residual))
     return 0;
   point->state.utherm_cgs = point->energy;
@@ -2034,32 +2015,35 @@ bool ChemNewtonSystem::build_jacobian(double nH, const double *reaction_rhs,
   double jacobian_timer = profile_start();
 
   if(rebuild_newton_matrix){
-    int used_analytic_jacobian = 0;
+    const auto analytic = [&]() {
+      double solver_columns_timer = profile_start();
+      rates->network->jacobian(CHEM_REACTION_IMPLICIT, nH, abundance,
+                               rates->forward, rates->inverse, rhs_jacobian);
+      profile_end(CHEM_PROFILE_JACOBIAN_SOLVER_COLUMNS, solver_columns_timer);
+      return conservation->reduce_jacobian(nH, abundance, rates, solver_species,
+                                           solver_species_count, rhs_jacobian);
+    };
+
+    const auto numerical = [&]() {
+      return chemistry_build_numerical_newton_jacobian(
+          nH, abundance, reaction_rhs, rates, conservation, solver_species,
+          solver_species_count, rhs_jacobian);
+    };
 
 #if defined(CHEMISTRY_DIFF_ANALYTIC) && !defined(CHEMISTRY_DIFF_NUMERICAL)
-    used_analytic_jacobian = !*force_numerical_jacobian;
-    if(used_analytic_jacobian){
-      double solver_columns_timer = profile_start();
-      (rates->network)->jacobian( CHEM_REACTION_IMPLICIT, nH,
-                                 abundance, rates->forward, rates->inverse,
-                                 rhs_jacobian);
-      profile_end(CHEM_PROFILE_JACOBIAN_SOLVER_COLUMNS,
-                  solver_columns_timer);
-
-      if(!(conservation)->reduce_jacobian(nH, abundance, rates, solver_species, solver_species_count, rhs_jacobian)){
-        *force_numerical_jacobian = 1;
-        used_analytic_jacobian = 0;
-      }
-    }
+    if(!*force_numerical_jacobian && !analytic())
+      *force_numerical_jacobian = 1;
+    const bool built = !*force_numerical_jacobian || numerical();
 #else
     (void)force_numerical_jacobian;
+    // At a charge boundary (e.g. H- = e = 0) neither finite difference
+    // may be admissible. Differentiate the reaction polynomials and the
+    // conservation equations at the same state, without a species floor.
+    const bool built = numerical() || analytic();
 #endif
-
-    if(!used_analytic_jacobian &&
-        !chemistry_build_numerical_newton_jacobian(
-            nH, abundance, reaction_rhs, rates, conservation, solver_species,
-            solver_species_count, rhs_jacobian)){
-      return 0;
+    if(!built){
+      profile_end(CHEM_PROFILE_NEWTON_JACOBIAN, jacobian_timer);
+      return false;
     }
   }
 

@@ -315,7 +315,7 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
       if(workspace->status != CHEMISTRY_STATUS_OK)
         return workspace->status;
       if(workspace->evaluation.flag_convergence)
-        status = CHEMISTRY_STATUS_NOT_CONVERGED;
+        return CHEMISTRY_STATUS_NOT_CONVERGED;
     }else
 #endif
       {
@@ -377,9 +377,9 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 	  workspace->evaluation.flag_convergence = EnergySolver{}.solve(*environment, step, *state, *workspace, solvers.chemistry, dt) != CHEMISTRY_STATUS_OK;
 	  if(workspace->status != CHEMISTRY_STATUS_OK)
 	    return workspace->status;
-	  if(workspace->evaluation.flag_convergence)
-	    status = CHEMISTRY_STATUS_NOT_CONVERGED;
 	  workspace->evaluation.flag_implicit = 1;
+	  if(workspace->evaluation.flag_convergence)
+	    return CHEMISTRY_STATUS_NOT_CONVERGED;
 	}
 #endif
 #endif  // !CHEMISTRY_FIXED_TEMPERATURE
@@ -674,7 +674,8 @@ ChemistryStatus chemistry::Driver::advance(const Model &model, const ChemistrySt
   result->continuum_reduction_factor =
     core_workspace.continuum.reduction_factor;
   result->implicit_flag = core_workspace.evaluation.flag_implicit;
-  result->convergence_flag = core_workspace.evaluation.flag_convergence;
+  result->convergence_flag = status == CHEMISTRY_STATUS_NOT_CONVERGED ||
+                             core_workspace.evaluation.flag_convergence;
   result->used_implicit_energy = result->implicit_flag == 1;
   result->used_implicit_chemistry = result->implicit_flag != 0;
   result->converged = status == CHEMISTRY_STATUS_OK &&

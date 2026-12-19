@@ -62,7 +62,8 @@ namespace chemistry {
 typedef enum {
   NEWTON_RECOVERY_NONE,
   NEWTON_RECOVERY_INVALID_BASIN,
-  NEWTON_RECOVERY_INVALID_STEP
+  NEWTON_RECOVERY_INVALID_STEP,
+  NEWTON_RECOVERY_INVALID_JACOBIAN
 } NewtonRecoveryReason;
 
 typedef enum {
@@ -372,6 +373,8 @@ NewtonBasinOutcome NewtonSession::recover_basin(){
   if(newton->recovery != NEWTON_RECOVERY_NONE){
     if(newton->recovery == NEWTON_RECOVERY_INVALID_BASIN)
       chemistry_profile_set_failure(3);
+    else if(newton->recovery == NEWTON_RECOVERY_INVALID_JACOBIAN)
+      chemistry_profile_set_failure(5);
 
     return NEWTON_BASIN_FAILED;
   }
@@ -481,10 +484,15 @@ restart_newton_basin:
 
     if(!problem_.build_jacobian(system, reaction_rhs, rebuild_newton_matrix,
                               newton.force_numerical_jacobian, rhs_jacobian)){
-      chemistry_profile_set_failure(5);
-      *state = state_old;
-
-      return 0;
+      const int failed_reset = newton.reset;
+      const int failed_iteration = newton.iteration;
+      newton.recovery = NEWTON_RECOVERY_INVALID_JACOBIAN;
+      basin_outcome = recover_basin();
+      std::fprintf(stderr, "WARNING OneChem Jacobian construction failed"
+                   " id=%d T_gas=%.17g dt=%.17g iteration=%d reset=%d next_reset=%d\n",
+                   environment->ID, T_gas, dt, failed_iteration, failed_reset,
+                   basin_outcome == NEWTON_BASIN_RESTART ? int(newton.reset) : -1);
+      continue;
     }
 
     /* Diagnostics only. */
@@ -507,6 +515,18 @@ restart_newton_basin:
         system.solver_species_count, dt,
         [&](int row) { return reaction_rhs[solver_species[row]]; },
         [&](int row) { return total_step[solver_species[row]]; }, linear_rhs);
+
+    // F = y - y_old - dt R. A growing ion can have F_i < 0 and
+    // dF_i/dy_i <= 0, sending the scalar Newton step toward negative y.
+    // Linearize F_i/y_i there and multiply the row back by y_i. Only
+    // the diagonal changes, by -F_i/y_i. Test convergence on F itself.
+    if(rebuild_newton_matrix)
+      for(int row = 0; row < system.solver_species_count; ++row){
+        double &diagonal = newton_matrix[row * system.solver_species_count + row];
+        const double y = abundance[solver_species[row]];
+        if(diagonal <= 0. && linear_rhs[row] > 0. && y > 0.)
+          diagonal += linear_rhs[row] / y;
+      }
 
     double linear_solve_timer = profile_start();
     int linear_solver_status = 1;
