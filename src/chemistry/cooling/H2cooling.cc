@@ -292,7 +292,7 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
     a6=0.;
     a7=0.;
   }else{
-    a0=-24.329086;
+    a0=-24.330855;  // Match the low-temperature fit at log10(T_K / 1000) = 0.
     a1=4.6105087;
     a2=-3.9505350;
     a3=12.363818;
