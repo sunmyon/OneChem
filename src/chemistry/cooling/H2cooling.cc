@@ -55,13 +55,10 @@ double H2_cooling_G15(double nH, double T_K,double yHI,double yH2,double yHeI,do
 
 
 double H2cool_LTEfit(double T_K){
-  double xLmbd_H2;
-  double xLmbd,xLmbdr=0.;
-  double xlgT3,a;
-
-  if(T_K > 100.){
-    xlgT3=log10(T_K*1.e-3);
-    a=-20.584225
+  // The LTE polynomial diverges below its fit range. Anchor the
+  // lowest para-H2 rotational excitation at the 100 K fit value.
+  const double xlgT3 = log10((T_K < 100. ? 100. : T_K) * 1.e-3);
+  const double a = -20.584225
       +5.0194035*xlgT3
       -1.5738805*pow(xlgT3,2)
       -4.7155769*pow(xlgT3,3)
@@ -71,32 +68,8 @@ double H2cool_LTEfit(double T_K){
       -2.2148338*pow(xlgT3,7)
       +1.8161874*pow(xlgT3,8);
 
-    xLmbd=pow(10.,a);
-  }else
-    xLmbd=0.;
-
-  /*if(T_rad > 100.){
-    xlgT3=log10(T_rad*1.e-3);
-    double ar=-20.584225
-      +5.0194035*xlgT3
-      -1.5738805*pow(xlgT3,2)
-      -4.7155769*pow(xlgT3,3)
-      +2.4714161*pow(xlgT3,4)
-      +5.4710750*pow(xlgT3,5)
-      -3.9467356*pow(xlgT3,6)
-      -2.2148338*pow(xlgT3,7)
-      +1.8161874*pow(xlgT3,8);
-    xLmbdr=pow(10.,ar);
-  }else
-    xLmbdr=0.;*/
-
-  xLmbd_H2 = xLmbd-xLmbdr;
-  //xLmbd_H2 = xLmbd_H2 * xnH * y_H2;
-
-  //fesc =  fesc_fit(xNc_H2,T_K);
-  //xLmbd_H2=xLmbd_H2*fesc;
-
-  return xLmbd_H2;
+  const double rate = pow(10., a);
+  return T_K < 100. ? rate * exp(-509.85 * (1./T_K - 0.01)) : rate;
 }
 
 /*  gives fitting value for fesc  */
@@ -118,14 +91,14 @@ double fesc_fit(double T_K, double xNc_H2){
     a4= 8.24607e-13;
     a5= -7.65975e-16;
   }else if(T_K <4.e3){
-    a0=0.827472;
+    a0=0.82709088;  // Match alpha at 1000 K.
     a1= 0.000107697;
     a2= -8.25123e-8;
     a3= 1.92812e-12;
     a4= 5.7192e-15;
     a5= -7.869e-19;
   }else{
-    a0= 1.11569;
+    a0=1.1153225152;  // Match the corrected middle branch at 4000 K.
     a1= -0.000329302;
     a2= 1.01846e-7;
     a3= -1.46666e-11;
@@ -312,8 +285,9 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
   xlgT3_7 = xlgT3_6 * xlgT3;
   xlgT3_8 = xlgT3_7 * xlgT3;
 
+  // Normalize both low-temperature H collision rates to their fits at 100 K.
   if(T_K < 100.)
-    xLd_oH2H=5.09e-27*sqrt(T3)*exp(-852.5/T_K);
+    xLd_oH2H=3.189364089498111e-31 * sqrt(T_K/100.) * exp(-852.5 * (1./T_K - 0.01));
   else{
     xlgLd_oH2H=a0+a1*xlgT3+a2*xlgT3_2+a3*xlgT3_3
       +a4*xlgT3_4+a5*xlgT3_5+a6*xlgT3_6+a7*xlgT3_7;
@@ -342,7 +316,7 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
   }
 
   if(T_K < 100.){
-    xLd_pH2H=8.16e-26*sqrt(T3)*exp(-509.85/T_K);
+    xLd_pH2H=1.538990716187622e-28 * sqrt(T_K/100.) * exp(-509.85 * (1./T_K - 0.01));
   }else{
        xlgLd_pH2H=a0+a1*xlgT3+a2*xlgT3_2+a3*xlgT3_3
 	 +a4*xlgT3_4+a5*xlgT3_5+a6*xlgT3_6+a7*xlgT3_7;
@@ -444,7 +418,10 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
 
 
   /******************     H2 with e (KS MODIFIED) **********/
-  if(100.<T_K && T_K<500.){
+  if(T_K < 100.){
+    // Continue the electron fit from log10(T/1000) = -1 using the same excitation as LTE.
+    xLd_H2e = pow(10., -25.875257) * exp(-509.85 * (1./T_K - 0.01));
+  }else if(T_K < 500.){
     a0=-21.928796;
     a1=16.815730;
     a2=96.743155;
@@ -458,8 +435,8 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
       +a4*xlgT3_4+a5*xlgT3_5+a6*xlgT3_6
       +a7*xlgT3_7+a8*xlgT3_8;
     xLd_H2e=pow(10.,xlgLd_H2e);
-  }else if(500.<T_K){
-    a0=-22.92118;
+  }else{
+    a0=-22.920681547316257;  // Match the lower fit at 500 K.
     a1=1.6802758;
     a2=0.93310622;
     a3=4.0406627;
@@ -472,8 +449,6 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
       +a4*xlgT3_4+a5*xlgT3_5+a6*xlgT3_6
       +a7*xlgT3_7+a8*xlgT3_8;
     xLd_H2e=pow(10.,xlgLd_H2e);
-  }else{
-    xLd_H2e=0.;
   }
 
 

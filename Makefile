@@ -509,3 +509,10 @@ check-chemistry-numerics: $(BUILDDIR)/numerics_dense
 .PHONY: check-build-options
 check-build-options:
 	python3 tests/test_build_options.py
+
+.PHONY: check-temperature-boundaries
+$(BUILDDIR)/temperature_boundaries: $(BUILDDIR)/src/chemistry/tests/temperature_boundaries.o $(filter-out $(BUILDDIR)/src/standalone/main.o,$(OBJDIR_OBJS))
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
+
+check-temperature-boundaries: $(BUILDDIR)/temperature_boundaries
+	$(abspath $(BUILDDIR))/temperature_boundaries src/chemistry

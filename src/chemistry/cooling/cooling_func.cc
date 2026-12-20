@@ -1615,7 +1615,7 @@ void ChemistryContinuumOpacityTables::get_opacities(double T_gas,
   if(i_T_left < 0) i_T_left = 0;
   if(i_rho_left < 0) i_rho_left = 0;
 
-  if(i_T == n_T - 1) i_T_left = n_T-1;
+  if(T_gas >= Kappa_Tgas[n_T - 1]) i_T_left = n_T - 1;
   if(i_rho == n_rho - 1) i_rho_left = n_rho-1;
 
 
@@ -1670,7 +1670,7 @@ void ChemistryContinuumOpacityTables::get_opacities_log(double T_gas,
   if(i_T_left < 0) i_T_left = 0;
   if(i_rho_left < 0) i_rho_left = 0;
 
-  if(i_T == n_T - 1) i_T_left = n_T-1;
+  if(T_gas >= Kappa_Tgas[n_T - 1]) i_T_left = n_T - 1;
   if(i_rho == n_rho - 1) i_rho_left = n_rho-1;
 
 

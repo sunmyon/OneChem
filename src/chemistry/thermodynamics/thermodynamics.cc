@@ -45,12 +45,12 @@ double chemistry_gamma_from_abundances(const double *abund, double T_gas, double
 
   double gamma_H2_minus1_inv;
 #if CHEMISTRY_H2_ROTATIONAL_GAMMA
-  if(T_gas < 550.){
-    gamma_H2_minus1_inv
-      = 1./(0.133333333333 * tanh((2.08661-log10(T_gas))*4.165) + 0.533333333333);
-  }else{
-    gamma_H2_minus1_inv = 0.5*(5.0 + 2.0*x*x * exp(x)/(exp(x)-1.0)/(exp(x)-1.0));
-  }
+  // The rotational fit includes translation and approaches 5/2 at high T.
+  // Evaluate the vibrational contribution with negative exponents at low T.
+  const double cv_rot = 1./(0.133333333333 * tanh((2.08661-log10(T_gas))*4.165) + 0.533333333333);
+  const double denom = -expm1(-x);
+  const double cv_vib = x*x * exp(-x) / (denom*denom);
+  gamma_H2_minus1_inv = cv_rot + cv_vib;
 #else
   if(x > 100.0)
     gamma_H2_minus1_inv = 2.5;
