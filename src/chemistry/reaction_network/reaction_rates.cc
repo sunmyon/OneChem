@@ -252,8 +252,8 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
 #endif
 
   if(workspace->diagnostics_enabled)
-    printf("k25=%g %g k29=%g %g f=%g shield_H2self=%g ID=%d\n"
-	   , workspace->rates.forward[25], environment->global->background_rate_Hminus_pd, workspace->rates.forward[29], k29_ext, f_print_H2self, shield_H2self, environment->ID);
+    printf("k25=%g %g k29=%g %g shield_H2self=%g ID=%d\n"
+	   , workspace->rates.forward[25], environment->global->background_rate_Hminus_pd, workspace->rates.forward[29], k29_ext, f_print_H2self, environment->ID);
 
 #endif //CHEMISTRY_BACKGROUND_LW_RADIATION
 #endif // CHEMISTRY_LW_RADIATION

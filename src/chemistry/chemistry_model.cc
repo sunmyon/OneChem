@@ -334,7 +334,19 @@ ChemistryStatus Model::initialize(const char *table_root) noexcept {
   return CHEMISTRY_STATUS_OK;
 }
 
+#ifdef CHEMISTRY_FIXED_TEMPERATURE
 Model::Creation Model::create(const ChemistryConfig &config) noexcept {
+#ifdef CHEMISTRY_FIXED_TEMPERATURE_K
+  return create(config, CHEMISTRY_FIXED_TEMPERATURE_K);
+#else
+  return create(config, 10000.);
+#endif
+}
+
+Model::Creation Model::create(const ChemistryConfig &config, double fixed_temperature_k) noexcept {
+#else
+Model::Creation Model::create(const ChemistryConfig &config) noexcept {
+#endif
   if(config.abi_version != CHEMISTRY_ABI_VERSION ||
      config.table_root == nullptr || config.table_root[0] == '\0' ||
      !(config.timescale_safety_factor > 0.) ||
@@ -346,10 +358,7 @@ Model::Creation Model::create(const ChemistryConfig &config) noexcept {
   if(status != CHEMISTRY_STATUS_OK) return {nullptr, status};
   model->view_.timescale_safety_factor = config.timescale_safety_factor;
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
-#ifndef CHEMISTRY_FIXED_TEMPERATURE_K
-#define CHEMISTRY_FIXED_TEMPERATURE_K 10000.
-#endif
-  model->view_.fixed_temperature = CHEMISTRY_FIXED_TEMPERATURE_K;
+  model->view_.fixed_temperature = fixed_temperature_k;
   // The high-temperature equilibrium shortcut evolves energy; this fixed-T
   // option deliberately supports the low-temperature reaction network only.
   if(!(model->view_.fixed_temperature > 0) || model->view_.fixed_temperature > 1.e5 ||

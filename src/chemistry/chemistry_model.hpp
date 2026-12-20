@@ -91,6 +91,9 @@ public:
   using Handle = std::unique_ptr<const Model>;
   struct Creation;
   static Creation create(const ChemistryConfig &config) noexcept;
+#ifdef CHEMISTRY_FIXED_TEMPERATURE
+  static Creation create(const ChemistryConfig &config, double fixed_temperature_k) noexcept;
+#endif
   ~Model() noexcept;
   Model(const Model &) = delete;
   Model &operator=(const Model &) = delete;

@@ -201,6 +201,8 @@ class BuildOptionsTest(unittest.TestCase):
         command = ["c++", "-std=c++17", "-x", "c++", "-E", "-dM", "-include", str(header), "/dev/null"]
         definitions = subprocess.check_output(command + ["-DFLAG_BRENT", "-DDEBUG_CHEMISTRY_SC"], text=True)
         self.assertIn("#define CHEMISTRY_ENERGY_BRACKET_FALLBACK", definitions)
+        self.assertNotIn("#define CHEMISTRY_SAHA_DIAGNOSTICS", definitions)
+        definitions = subprocess.check_output(command + ["-DCHEM_SAHA_DIAGNOSTICS"], text=True)
         self.assertIn("#define CHEMISTRY_SAHA_DIAGNOSTICS", definitions)
         result = subprocess.run(command + ["-DCHEMISTRY_EXPLICIT_SEQUENTIAL", "-DCHEMISTRY_EXPLICIT_SIMULTANEOUS"],
                                 text=True, capture_output=True)

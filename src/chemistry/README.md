@@ -239,7 +239,7 @@ macro is defined. This option controls ExplicitSolver, not the Newton predictor.
 | Canonical name | Accepted older spelling | Meaning |
 |---|---|---|
 | CHEMISTRY_ENERGY_BRACKET_FALLBACK | FLAG_BRENT | Enable the bracketed energy-root fallback |
-| CHEMISTRY_SAHA_DIAGNOSTICS | DEBUG_CHEMISTRY_SC | Record Saha chemical heating diagnostics |
+| CHEMISTRY_SAHA_DIAGNOSTICS | CHEM_SAHA_DIAGNOSTICS | Record Saha chemical heating diagnostics |
 | STANDALONE_EXTERNAL_RADIATION | CHEM_REPLAY_EXTERNAL_RADIATION | Standalone radiation rates are supplied externally, including non-replay runs |
 
 Species and reaction/cooling model options use CHEMISTRY_ names. Some solver
