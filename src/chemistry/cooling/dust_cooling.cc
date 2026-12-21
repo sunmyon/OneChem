@@ -291,6 +291,11 @@ double dust_temperature(const ChemistryDustTables *tables, double rho_cgs,
 #ifdef CHEMISTRY_LW_RADIATION
 double ChemistryDustTables::dust_PEheating(double G0, double nH, double y_e, double T_gas,
                       double metallicity, int diagnostics_enabled) {
+  // Both photoelectric heating and grain recombination cooling vanish
+  // in either limit. Avoid forming the grain charging parameter at zero n_e.
+  if(G0 == 0. || y_e == 0.)
+    return 0.;
+
   double edot_PE;
   double epsilon, n_e;
   double fac1, beta;

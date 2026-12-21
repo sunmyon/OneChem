@@ -88,6 +88,17 @@ int main(int argc, char **argv)
     return op.kappa_Planck;
   };
 
+#if CHEMISTRY_DUST_COOLING && defined(CHEMISTRY_LW_RADIATION)
+  std::feclearexcept(FE_ALL_EXCEPT);
+  if(dust_PEheating(0., 10., 0., 100., 1., 0) != 0. ||
+     dust_PEheating(1., 10., 0., 100., 1., 0) != 0. ||
+     dust_PEheating(0., 10., 1.2e-3, 100., 1., 0) != 0. ||
+     !(dust_PEheating(1., 10., 1.2e-3, 100., 1., 0) > 0.) ||
+     std::fetestexcept(FE_INVALID | FE_DIVBYZERO)) {
+    std::fprintf(stderr, "Invalid dust photoelectric rate at zero radiation or electron abundance\n");
+    return 1;
+  }
+#endif
   bool ok = continuous("H2-H+", 10., proton);
 #ifndef CHEMISTRY_FIXED_TEMPERATURE
   if(!check_ionization_threshold(*created.model)) {
