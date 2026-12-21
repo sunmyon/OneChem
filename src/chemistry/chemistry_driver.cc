@@ -133,7 +133,7 @@ void chemistry::Driver::evaluate_high_temperature_cooling(const ChemEnvironment 
   }
 }
 
-int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const ChemStepData &cell_step, ChemState &input, double &remaining, ChemWorkspace &output)
+int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const ChemStepData &cell_step, ChemState &input, double u_crit, double &remaining, ChemWorkspace &output)
 {
   const auto *environment = &env;
   const auto *step = &cell_step;
@@ -141,13 +141,9 @@ int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const
   auto *workspace = &output;
   auto *remaining_time_s = &remaining;
 
-  set_high_temperature_ionization_state(*state, environment->composition);
-
-  while(*remaining_time_s > 0.0) {
+  while(*remaining_time_s > 0.0 && state->utherm_cgs > u_crit) {
     update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     const double temperature = workspace->thermodynamics.temperature;
-    if(temperature < HIGH_TEMPERATURE_THRESHOLD)
-      break;
 
     evaluate_high_temperature_cooling(*environment, *step, *state, temperature, *workspace);
 
@@ -251,8 +247,16 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 	   , step.shield_HI, step.shield_H2, step.shield_H2self, step.column_HI, step.column_H2, T_gas);
   }
 
-  if(T_gas > HIGH_TEMPERATURE_THRESHOLD) {
-    if(evolve_high_temperature(*environment, step, *state, dtime, *workspace))
+  // Test the energy needed for 1e5 K with the same particle count as the
+  // high-temperature branch. Keep the original abundances below the threshold.
+  ChemState ionized = *state;
+  set_high_temperature_ionization_state(ionized, environment->composition);
+  const double mu_ion = chemistry_molecular_weight(ionized.abund, environment->composition.He_number_fraction);
+  const double u_crit = BOLTZMANN * HIGH_TEMPERATURE_THRESHOLD /
+                        ((ionized.gamma - 1.) * PROTONMASS * mu_ion);
+  if(state->utherm_cgs > u_crit) {
+    *state = ionized;
+    if(evolve_high_temperature(*environment, step, *state, u_crit, dtime, *workspace))
       return CHEMISTRY_STATUS_NOT_CONVERGED;
     if(dtime <= 0.0)
       return CHEMISTRY_STATUS_OK;

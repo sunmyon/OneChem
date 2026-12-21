@@ -318,9 +318,10 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 #endif
 #if CHEMISTRY_DUST_COOLING && defined(CHEMISTRY_LW_RADIATION)
   double edot_PE = 0.;
-  if(work->continuum.dust_temperature < 1000.){
+  const double pe_weight = dust_pe_weight(work->continuum.dust_temperature);
+  if(pe_weight > 0.){
     double G0 = step->G0;
-    edot_PE = dust_PEheating(G0, nH, y_e, T_gas, metallicity,
+    edot_PE = pe_weight * dust_PEheating(G0, nH, y_e, T_gas, metallicity,
                              work->diagnostics_enabled);
     if(work->diagnostics_enabled)
       printf("edot_dust=%g cont=%g T_dust=%g y_e=%g\n", edot_dust, edot_cont, work->continuum.dust_temperature, y_e);

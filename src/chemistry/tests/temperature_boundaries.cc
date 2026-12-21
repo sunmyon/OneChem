@@ -1,10 +1,13 @@
 #include "chemistry_model.hpp"
+#include "chemistry_core.h"
+#include "cooling/dust_cooling.h"
 #include "chemistry_constants.h"
 #include "cooling/H2cooling.h"
 #include "cooling/cooling_func.h"
 #include "thermodynamics/thermodynamics.h"
 #include "species.h"
 
+#include <cfenv>
 #include <cmath>
 #include <cstdio>
 
@@ -22,6 +25,45 @@ static bool continuous(const char *name, double t, Function evaluate)
   return false;
 }
 
+#ifndef CHEMISTRY_FIXED_TEMPERATURE
+static bool check_ionization_threshold(const chemistry::Model &model)
+{
+  ChemGlobalStep global{};
+  global.scale_factor = 1.;
+  global.cmb_temperature = 2.7255;
+  ChemEnvironment env{};
+  env.run = &model.run();
+  env.global = &global;
+  env.rho_cgs = 10. * PROTONMASS;
+  env.composition = chemistry_default_composition(0.);
+  const double h = env.composition.H_number_fraction;
+  const double he = env.composition.He_number_fraction;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  const double particles = 2. * h + 3. * he;
+#else
+  const double particles = 2. * h + he;
+#endif
+  // Bracket the ideal fully ionized limit, allowing for trace species floors.
+  for(double factor : {0.99999, 1.00001}) {
+    ChemState state{};
+    state.abund[sHI] = h;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+    state.abund[sHeI] = he;
+#endif
+    state.gamma = 5. / 3.;
+    state.utherm_cgs = factor * 1.5 * BOLTZMANN * 1.e5 * particles / PROTONMASS;
+    ChemWorkspace work{};
+    if(chemistry::Driver{}.advance(env, 1.e-6, state, work, 1) != CHEMISTRY_STATUS_OK)
+      return false;
+    const double t = chemistry_temperature(state.abund, state.gamma, state.utherm_cgs, he);
+    if(factor < 1. ? !(state.abund[sHI] > 0.99*h && t > 1.e5)
+                   : !(state.abund[sHII] > 0.99*h && t > 1.e5 && t < 100002.))
+      return false;
+  }
+  return true;
+}
+#endif
+
 int main(int argc, char **argv)
 {
   ChemistryConfig config{};
@@ -31,6 +73,7 @@ int main(int argc, char **argv)
   if(created.status != CHEMISTRY_STATUS_OK) return 1;
 
   auto lte = [](double t) { return -H2_cooling_G15(1.e10, t, 0., 0.5, 0., 0., 0.); };
+  auto proton = [](double t) { return -H2_cooling_G15(1., t, 0., 0.001, 0., 0.998, 0.); };
   auto atomic = [](double t) { return -H2_cooling_G15(1., t, 0.998, 0.001, 0., 0., 0.); };
   auto electron = [](double t) { return -H2_cooling_G15(1., t, 0., 0.001, 0., 0., 0.1); };
   auto escape = [](double t) { return fesc_fit(t, 1.e26); };
@@ -45,7 +88,30 @@ int main(int argc, char **argv)
     return op.kappa_Planck;
   };
 
-  bool ok = continuous("H2 LTE", 100., lte);
+  bool ok = continuous("H2-H+", 10., proton);
+#ifndef CHEMISTRY_FIXED_TEMPERATURE
+  if(!check_ionization_threshold(*created.model)) {
+    std::fprintf(stderr, "Incorrect energy threshold for fully ionized gas\n");
+    return 1;
+  }
+#endif
+  if(dust_pe_weight(950.) != 1. || dust_pe_weight(975.) != 0.5 ||
+     dust_pe_weight(1000.) != 0. || dust_pe_weight(999.99999) > 1.e-12 ||
+     dust_pe_weight(950.00001) < 1. - 1.e-12) {
+    std::fprintf(stderr, "Discontinuous dust photoelectric weight\n");
+    return 1;
+  }
+  std::feclearexcept(FE_ALL_EXCEPT);
+  const double cold = proton(1.);
+  const double below = proton(9.);
+  const double boundary = proton(10.);
+  const double empty = H2_cooling_G15(1., 10., 0., 0., 0., 1., 0.);
+  if(!(cold >= 0. && cold < below && below < boundary && empty == 0.) ||
+     std::fetestexcept(FE_DIVBYZERO | FE_INVALID | FE_OVERFLOW)) {
+    std::fprintf(stderr, "Invalid low-temperature H2 cooling or floating-point exception\n");
+    return 1;
+  }
+  ok &= continuous("H2 LTE", 100., lte);
   ok &= continuous("H2-H", 100., atomic);
   ok &= continuous("H2-e", 100., electron);
   ok &= continuous("H2-e", 500., electron);

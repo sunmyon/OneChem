@@ -402,20 +402,17 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
 
 
   /*****************     H2 with proton     ****************/
-  if(10.<T_K){
-    a0=-22.089523;
-    a1=1.5714711;
-    a2=0.015391166;
-    a3=-0.23619985;
-    a4=-0.51002221;
-    a5=0.32168730;
-       xlgLd_H2Hp=a0+a1*xlgT3+a2*xlgT3_2+a3*xlgT3_3
-	 +a4*xlgT3_4+a5*xlgT3_5;
-       xLd_H2Hp=pow(10.,xlgLd_H2Hp);
-  }else{
-      xLd_H2Hp=0.;
-  }
-
+  // Below 10 K this polynomial extrapolates monotonically toward zero.
+  // H2_cooling_G15 handles vanishing rates before combining the two limits.
+  a0=-22.089523;
+  a1=1.5714711;
+  a2=0.015391166;
+  a3=-0.23619985;
+  a4=-0.51002221;
+  a5=0.32168730;
+  xlgLd_H2Hp=a0+a1*xlgT3+a2*xlgT3_2+a3*xlgT3_3
+    +a4*xlgT3_4+a5*xlgT3_5;
+  xLd_H2Hp=pow(10.,xlgLd_H2Hp);
 
   /******************     H2 with e (KS MODIFIED) **********/
   if(T_K < 100.){
