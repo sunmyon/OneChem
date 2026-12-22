@@ -788,10 +788,11 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
   }
   int converged = diagnostic_mode == 2 ? status == 0 : status == 1;
   double elapsed = gettimeofday_sec() - started;
+  const double final_energy = sph_out.Utherm * (All.UnitEnergy_in_cgs / All.UnitMass_in_g);
   double final_temperature = chemistry_temperature(sph_out.Abund, sph_out.Gamma,
-      sph_out.Utherm * (All.UnitEnergy_in_cgs / All.UnitMass_in_g), composition.He_number_fraction);
-  printf("CHEM_STEP converged=%d status=%d elapsed_s=%.9g n_nuclei_cm3=%.17g T_initial_K=%.17g T_final_K=%.17g Z=%.17g dt_s=%.17g\n",
-         converged, status, elapsed, n_nuclei, temperature, final_temperature, metallicity, dt);
+      final_energy, composition.He_number_fraction);
+  printf("CHEM_STEP converged=%d status=%d elapsed_s=%.9g n_nuclei_cm3=%.17g T_initial_K=%.17g T_final_K=%.17g Z=%.17g dt_s=%.17g u_final_cgs=%.17g\n",
+         converged, status, elapsed, n_nuclei, temperature, final_temperature, metallicity, dt, final_energy);
   for(int species = 0; species < sSTORED_END; species++)
     printf("%s=%.17g\n", chemistry_species_definition(static_cast<SPECIES>(species))->name,
            sph_out.Abund[species] / composition.H_number_fraction);

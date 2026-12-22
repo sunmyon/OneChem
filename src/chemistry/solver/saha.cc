@@ -20,19 +20,32 @@ extern "C" int dgesv_(int *n, int *nrhs, double *a, int *lda, int *ipiv, double 
 /*   (RM wrote: 2018/12/10)               */
 /******************************************/
 double chem_saha_5sp(const ChemistryRateTables *tables, double xnH,
-                     double T_K, double *y){
+                     double T_K, double *abund){
   double z_H,z_H2,z_e,z_Hp, z_Hm;
   double m_H,m_H2,m_e,m_Hp, m_Hm;
 
-  constexpr int n_sp = sEND - sELEC;
-  enum SPECIES species;
+  enum { electron, atom, proton, molecule, negative, n_sp };
+  constexpr SPECIES active[n_sp] = {sELEC, sHI, sHII, sH2I, sHM};
+  double y[n_sp];
+  for(int i = 0; i < n_sp; ++i)
+    y[i] = abund[active[i]];
+
+  // Other species remain fixed, but contribute to the two constraints.
+  double available_H = 1., fixed_charge = 0.;
+  for(int i = 0; i < N_SP; ++i) {
+    if(i == sELEC || i == sHI || i == sHII || i == sH2I || i == sHM)
+      continue;
+    const auto *sp = chemistry_species_definition(static_cast<SPECIES>(i));
+    available_H -= sp->nuclei[CHEM_ELEMENT_H] * abund[i];
+    fixed_charge += sp->charge * abund[i];
+  }
 
   double Z_pf[n_sp], Mass[n_sp], g[n_sp], dE[n_sp];
   double f[n_sp];
-  double y_init[n_sp], dy[n_sp], dy_norm[n_sp];
+  double dy[n_sp];
   double AA[n_sp*n_sp];
   double y_H, y_H2,  y_e, y_Hp, y_Hm;
-  double Ene, T_erg, err, err_max;
+  double Ene, T_erg, err_max;
 
   int i, j;
   int itr, info;
@@ -41,10 +54,6 @@ double chem_saha_5sp(const ChemistryRateTables *tables, double xnH,
   int ipiv[n_sp];
   const double *chem_e = tables->formation_energy_kj_mol;
 
-
-  for(i=0;i<n_sp;i++) y_init[i] = y[i];
-
-  //printf("y_init=%g %g %g %g %g\n", y[0],y[1],y[2],y[3],y[4]);
 
   T_erg = BOLTZMANN * T_K;
   Ene   = 2.*M_PI*T_erg/PLANCK/PLANCK;
@@ -84,7 +93,7 @@ double chem_saha_5sp(const ChemistryRateTables *tables, double xnH,
   /*---------- newton method----------------------------------------- */
   for(itr=0;itr<itr_max;itr++){
     // chemical abundance
-    y_H = y[sHI] ; y_H2 = y[sH2I] ; y_e  = y[sELEC] ; y_Hp = y[sHII] ; y_Hm = y[sHM];
+    y_H = y[atom] ; y_H2 = y[molecule] ; y_e  = y[electron] ; y_Hp = y[proton] ; y_Hm = y[negative];
 
     // define function of simultaneous equation (f = 0)
     /* 0) H + e <-> H+ + 2e */
@@ -94,28 +103,21 @@ double chem_saha_5sp(const ChemistryRateTables *tables, double xnH,
     /* 2) H- + e <-> H + 2e */
     f[2] = g[2]/xnH*y_Hm - y_H*y_e;
     /* H abundance */
-    f[3] = 1. - (y_H + y_Hp + y_Hm + 2.*y_H2);
+    f[3] = available_H - (y_H + y_Hp + y_Hm + 2.*y_H2);
     /* charge conservation */
-    f[4] = y_Hp - y_e - y_Hm;
+    f[4] = fixed_charge + y_Hp - y_e - y_Hm;
 
     /* calculation of Jacobian A */
     for(i=0;i<n_sp;i++)
       for(j=0;j<n_sp;j++)
 	AA[i*n_sp+j] = 0.;
 
-    /*AA[0*n_sp+sHI] = g[0]/xnH  ; AA[0*n_sp+sELEC] = -y_Hp   ; AA[0*n_sp+sHII] = -y_e;
-    AA[1*n_sp+sHI] = -2.*y_H   ; AA[1*n_sp+sH2I]  = g[1]/xnH;
-    AA[2*n_sp+sHI] = -y_e  ; AA[2*n_sp+sELEC] = -y_H    ; AA[2*n_sp+sHM]  = g[2]/xnH;
+    AA[0+n_sp*atom] = g[0]/xnH        ; AA[0+n_sp*electron] = -y_Hp ; AA[0+n_sp*proton] = -y_e;
+    AA[1+n_sp*atom] = -2.*y_H ; AA[1+n_sp*molecule]  = g[1]/xnH      ;
+    AA[2+n_sp*atom] = -y_e    ; AA[2+n_sp*electron] = -y_H  ; AA[2+n_sp*negative]  = g[2]/xnH;
 
-    AA[3*n_sp+sHI] = -1. ; AA[3*n_sp+sH2I] = -2. ; AA[3*n_sp+sHII]  = -1. ; AA[3*n_sp+sHM] = -1.;
-    AA[4*n_sp+sHII] = 1. ; AA[4*n_sp+sHM]  = -1. ; AA[4*n_sp+sELEC] = -1. ;*/
-
-    AA[0+n_sp*sHI] = g[0]/xnH        ; AA[0+n_sp*sELEC] = -y_Hp ; AA[0+n_sp*sHII] = -y_e;
-    AA[1+n_sp*sHI] = -2.*y_H ; AA[1+n_sp*sH2I]  = g[1]/xnH      ;
-    AA[2+n_sp*sHI] = -y_e    ; AA[2+n_sp*sELEC] = -y_H  ; AA[2+n_sp*sHM]  = g[2]/xnH;
-
-    AA[3+n_sp*sHI] = -1. ; AA[3+n_sp*sH2I] = -2. ; AA[3+n_sp*sHII]  = -1. ; AA[3+n_sp*sHM] = -1.;
-    AA[4+n_sp*sHII] = 1. ; AA[4+n_sp*sHM]  = -1. ; AA[4+n_sp*sELEC] = -1. ;
+    AA[3+n_sp*atom] = -1. ; AA[3+n_sp*molecule] = -2. ; AA[3+n_sp*proton]  = -1. ; AA[3+n_sp*negative] = -1.;
+    AA[4+n_sp*proton] = 1. ; AA[4+n_sp*negative]  = -1. ; AA[4+n_sp*electron] = -1. ;
 
     /* solve A*dy = -f with gauss elimination */
     /* use LAPACK solver                      */
@@ -123,31 +125,24 @@ double chem_saha_5sp(const ChemistryRateTables *tables, double xnH,
 
     int lapack_size = n_sp;
     dgesv_(&lapack_size, &inc, AA, &lapack_size, ipiv, dy, &lapack_size, &info);
-
-
-    /* update y */
-    for(i=0;i<n_sp;i++)  y[i] = dy[i] + y[i];
+    if(info != 0)
+      return INFINITY;
 
     err_max = 0.;
-    for(i=0;i<n_sp;i++){
-      if(y[i] > 1.e-15 || y_init[i] > 1.e-15){
-	err = fabs(dy[i]/y_init[i]);
-	err_max = dmax(err,err_max);
-      }
-
-      dy_norm[i] = fabs((y_init[i]-y[i])/y_init[i]);
+    for(i = 0; i < n_sp; ++i) {
+      y[i] += dy[i];
+      if(!isfinite(y[i]))
+        return INFINITY;
+      err_max = fmax(err_max, fabs(dy[i]) / fmax(fabs(y[i]), 1.e-15));
     }
-
-
-    if(err_max < 1.e-10)
-      break;
+    if(err_max < 1.e-10) {
+      for(i = 0; i < n_sp; ++i)
+        if(y[i] < 0.)
+          return INFINITY;
+      for(i = 0; i < n_sp; ++i)
+        abund[active[i]] = y[i];
+      return err_max;
+    }
   }
-
-  /* ----------------   iterationが収束したかの判定   ------------------- */
-
-  if(itr == itr_max){
-    printf("didn't converged...\n");
-  }
-
-  return err_max;
+  return INFINITY;
 }

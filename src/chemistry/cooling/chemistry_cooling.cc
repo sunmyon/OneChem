@@ -125,7 +125,7 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 #endif
 
   /* ========= Compton heating =========================================================*/
-  double comp1 = 5.65e-36*pow(environment->global->scale_factor,-4);
+  double comp1 = 5.65e-36 * pow(environment->global->cmb_temperature / T_CMB0, 4);
   double edot_comp = -comp1*(T_gas-environment->global->cmb_temperature)*state->abund[sELEC]*n_nuclei;
 
   /**********************************************************************************************/
@@ -168,12 +168,12 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
   if(denom < 1.e-100)
     denom = 1.e-100;
 
-  double fHeI_eq   = composition.He_number_fraction * work->rates.forward[4]*work->rates.forward[6] / denom;
   double fHeII_eq  = composition.He_number_fraction * work->rates.forward[3]*work->rates.forward[6] / denom;
   double fHeIII_eq = composition.He_number_fraction * work->rates.forward[3]*work->rates.forward[5] / denom;
   double felec_new = state->abund[sELEC] + fHeII_eq + 2 * fHeIII_eq;
 
-  double edot_ceHeI  = -ceHeI * fHeI_eq  * felec_new * n_nuclei * n_nuclei;
+  const double ne_eq = felec_new * n_nuclei;
+  double edot_ceHeI  = -ceHeI * fHeII_eq * n_nuclei * ne_eq * ne_eq;
   double edot_ceHeII = -ceHeII* fHeII_eq * felec_new * n_nuclei * n_nuclei;
 #endif
 
@@ -358,7 +358,18 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
   edot_metal_SD93 *= exp(-tau_cont);
 #endif
 
+#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   edot_cont *= continuum_reduction_factor;
+#else
+  edot_reHI *= continuum_reduction_factor;
+  edot_brem *= continuum_reduction_factor;
+  edot_CIE *= continuum_reduction_factor;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  edot_reHeII1 *= continuum_reduction_factor;
+  edot_reHeII2 *= continuum_reduction_factor;
+  edot_reHeIII *= continuum_reduction_factor;
+#endif
+#endif
 #endif
 
   /* ========= Heating functions ============================================================== */
@@ -506,9 +517,7 @@ ChemistryStatus chemistry::CoolingEvaluator::radiative(const ChemStepData &step_
 
   double rhoU = state->utherm_cgs * rho_gas; //modified[0814] SphP[ithis].Entropy is not updated.
 
-  work->evaluation.t_cool_rad = (rhoU/edot); /* in seconds */
-  if(fabs(edot) < 1.0e-40)
-    work->evaluation.t_cool_rad = MAX_REAL_NUMBER;
+  work->evaluation.t_cool_rad = fabs(edot) < 1.e-40 ? MAX_REAL_NUMBER : rhoU / edot;
 
 #ifdef CHEMISTRY_PROFILE
   profile_end(CHEM_PROFILE_RADIATIVE_COOLING, profile_timer);
@@ -527,23 +536,21 @@ ChemistryStatus chemistry::CoolingEvaluator::high_temperature(const ChemStepData
   const double rho_gas = environment->rho_cgs;
   const double n_nuclei  = rho_gas/PROTONMASS;
   const double T_gas = work->thermodynamics.temperature;
-#if CHEMISTRY_UPDATE_CORE_LENGTH
-  const double l_core = get_core_radius(rho_gas, T_gas);
-#else
-  const double l_core = step->jeans_length;
-#endif
-
-  /******************************************************************************************/
-  /********************** continuu cooling (brems, H-fb, CIE, etc) **************************/
-  /******************************************************************************************/
-
-  double edot_cont = 0.;
+  const double ne = n_nuclei * state->abund[sELEC];
+  double edot_cont = 0., edot_reHI = 0., edot_brem = 0.;
 #if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
+  // Already includes H free-bound and free-free emission.
   edot_cont = -continuum_cooling_rate_thin(
       T_gas, rho_gas, state->abund, work->diagnostics_enabled, composition.He_number_fraction);
+#else
+  const double np = n_nuclei * state->abund[sHII];
+  edot_reHI = -8.418e-26 * pow(T_gas, 0.11) * np * ne;
+  edot_brem = -1.43e-27 * sqrt(T_gas) * np * ne;
 #endif
-  double edot_reHI = -8.418e-26*pow(T_gas,0.11) * n_nuclei*n_nuclei;
-  double edot_brem = -1.43e-27*sqrt(T_gas) * (1. + 4.*composition.He_number_fraction/composition.H_number_fraction) * n_nuclei * n_nuclei;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  edot_brem -= 1.43e-27 * sqrt(T_gas) * ne * n_nuclei *
+               (state->abund[sHeII] + 4. * state->abund[sHeIII]);
+#endif
 
   if(work->diagnostics_enabled)
     printf("T_gas=%g edot_reHI=%g brem=%g cont=%g\n", T_gas, edot_reHI, edot_brem, edot_cont);
@@ -598,7 +605,7 @@ ChemistryStatus chemistry::CoolingEvaluator::high_temperature(const ChemStepData
 
   double rhoU = state->utherm_cgs * rho_gas; //modified[0814] SphP[ithis].Entropy is not updated.
 
-  work->evaluation.t_cool_rad = (rhoU/edot); /* in seconds */
+  work->evaluation.t_cool_rad = fabs(edot) < 1.e-40 ? MAX_REAL_NUMBER : rhoU / edot;
 
   if(work->diagnostics_enabled){
 #if CHEMISTRY_METAL_LINE_COOLING_SD93
@@ -610,8 +617,6 @@ ChemistryStatus chemistry::CoolingEvaluator::high_temperature(const ChemStepData
 #endif
   }
 
-  if(fabs(edot) < 1.0e-40)
-    work->evaluation.t_cool_rad = MAX_REAL_NUMBER;
 
   return CHEMISTRY_STATUS_OK;
 }

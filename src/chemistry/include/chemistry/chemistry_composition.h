@@ -11,10 +11,10 @@ typedef struct ChemistryComposition {
   double O_number_fraction;
 } ChemistryComposition;
 
-/* Legacy DEFAULT input. Z is in solar units. */
+/* Normalize the H/He background by mass. D and metals are trace additions. */
 static inline ChemistryComposition chemistry_default_composition(double metallicity)
 {
-  ChemistryComposition c = {0.76, 0.0625, 2.25e-5, 0., 0.};
+  ChemistryComposition c = {0.76, 0.06, 2.25e-5, 0., 0.};
   c.C_number_fraction = c.H_number_fraction * 3.16e-4 * metallicity;
   c.O_number_fraction = c.H_number_fraction * 5.75e-4 * metallicity;
   return c;

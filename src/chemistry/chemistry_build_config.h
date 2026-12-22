@@ -276,6 +276,13 @@
 #ifndef CHEMISTRY_ENZO
 #define CHEMISTRY_ENZO 0
 #endif
+#ifndef CHEMISTRY_HD_GP1998
+#define CHEMISTRY_HD_GP1998 0
+#endif
+#if CHEMISTRY_HD_GP1998 != 0 && CHEMISTRY_HD_GP1998 != 1
+#error "CHEMISTRY_HD_GP1998 must be 0 or 1"
+#endif
+
 #ifndef CHEMISTRY_HIRANO
 #define CHEMISTRY_HIRANO 0
 #endif

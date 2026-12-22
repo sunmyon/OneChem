@@ -1,3 +1,4 @@
+#include "energy_bisection.hpp"
 #include "fixed_rate_solver.hpp"
 #include "linear_algebra.hpp"
 /* Chemistry implementation split by responsibility. */
@@ -576,6 +577,11 @@ double chemistry::EnergySolver::evaluate_residual(const EnergyInput &problem, Ch
 #endif
     return 1.0;
   }
+#ifdef CHEMISTRY_SAHA
+  // Saha bypasses the rate network. Refresh opacity at this trial temperature.
+  if(chemistry_solver == CHEMISTRY_SOLVER_SAHA)
+    chemistry::ReactionRateEvaluator(*environment, state_trial, work_trial).evaluate_continuum(*step);
+#endif
   ChemistryStatus cooling_status =
       chemistry::CoolingEvaluator(*environment, state_trial, work_trial).radiative(*step);
   if(cooling_status != CHEMISTRY_STATUS_OK) {
@@ -592,9 +598,8 @@ double chemistry::EnergySolver::evaluate_residual(const EnergyInput &problem, Ch
   }
 
   const double helium = environment->composition.He_number_fraction;
-  double T_gamma = chemistry_temperature(state_trial.abund, state_trial.gamma, state_trial.utherm_cgs, helium);
   state_trial.gamma =
-      chemistry_gamma_from_abundances(state_trial.abund, T_gamma, helium);
+      chemistry_gamma_from_abundances(state_trial.abund, T_gas_new, helium);
 
   double gamma_new = state_trial.gamma;
   double xmu_new = chemistry_molecular_weight(state_trial.abund, helium);
@@ -803,66 +808,16 @@ int chemistry::EnergySolver::solve_continuation(const EnergyInput &problem, cons
 
 
 double chemistry::EnergySolver::solve_bisection(const EnergyInput &problem, ChemState *state, ChemWorkspace *work, double T_min, double g_min, double T_max, double g_max, double *T_new0, double *e_new0, int max_iter){
-  const auto *environment = &problem.environment;
-  const auto *step = &problem.step;
-  const auto chemistry_solver = problem.solver;
-  const double dt = problem.duration;
-
-  int iter;
-  double err = 1.0;
-  double T_a, T_b;
-  double T_cand;
-  double val_a;
-  double val_new;
-  double e_new;
-
-  if(g_min * g_max > 0){
-    printf("something wrong in solve_bisection."
-	   " g_min and g_max must have opposite sign.\n");
-    return 1.e30;
-  }
-
-  T_a = T_min, val_a = g_min;
-  T_b = T_max;
-  T_cand = 0.5 * (T_a + T_b);
-  e_new = *e_new0;
-
-  iter = 0;
-  while(iter < max_iter && err > 1.0e-6){
-    T_cand = 0.5 * (T_a + T_b);
-
-    err = trial_residual(problem, state, work, T_cand, &e_new, &val_new);
+  const auto evaluate = [&](double temperature, double &energy, double &residual) {
+    trial_residual(problem, state, work, temperature, &energy, &residual);
     if(work->status != CHEMISTRY_STATUS_OK)
-      return 1.e30;
-
-    /* trial_residual returns a non-finite residual when the chemistry trial at T_cand
-     * failed.  Such a point carries no sign information: comparing it with
-     * `<` is always false, so it would be taken as the same side as val_a,
-     * val_a would become non-finite, and every later midpoint would move
-     * T_a toward T_b, ending with a "converged" bracket that is not a root.
-     * Fail instead and let the caller's recovery path handle it. */
-    if(!isfinite(val_new)){
-      printf("[ChemID%d] solve_bisection: non-finite residual at T=%g "
-             "(chemistry trial failed); bracket [%g, %g] cannot be refined.\n",
-             environment->ID, T_cand, T_a, T_b);
-      return 1.e30;
-    }
-
-    if(val_a * val_new < 0)
-      T_b = T_cand;
-    else T_a = T_cand, val_a = val_new;
-
-    err = fabs( (T_a - T_b)/T_b );
-
-    if( err < 1.0e-5) break;
-
-    iter++;
-  }
-
-  *T_new0 = T_cand;
-  *e_new0 = e_new;
-
-  return err;
+      return false;
+    if(!isfinite(residual))
+      printf("[ChemID%d] solve_bisection: non-finite residual at T=%g (chemistry trial failed).\n",
+             problem.environment.ID, temperature);
+    return true;
+  };
+  return detail::bisect_energy(T_min, g_min, T_max, g_max, *T_new0, *e_new0, max_iter, evaluate);
 }
 #endif
 
@@ -1703,14 +1658,13 @@ ChemistryStatus chemistry::SahaSolver::solve(const ChemEnvironment &env, ChemSta
   const double y_Hm_init = state->abund[sHM] / xh;
   double y_input[N_SP];
 
-  y_input[sELEC] = state->abund[sELEC] / xh;
-  y_input[sHI] = state->abund[sHI] / xh;
-  y_input[sHII] = state->abund[sHII] / xh;
-  y_input[sH2I] = state->abund[sH2I] / xh;
-  y_input[sHM] = state->abund[sHM] / xh;
+  for(int i = 0; i < N_SP; ++i)
+    y_input[i] = state->abund[i] / xh;
 
   workspace->evaluation.err_chem = chem_saha_5sp(
       environment->run->rate_tables, nH, T_gas, y_input);
+  if(!isfinite(workspace->evaluation.err_chem))
+    return CHEMISTRY_STATUS_NOT_CONVERGED;
 
   state->abund[sHI] = y_input[sHI] * xh;
   state->abund[sHII] = y_input[sHII] * xh;

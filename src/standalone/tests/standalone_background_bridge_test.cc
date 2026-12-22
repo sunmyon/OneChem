@@ -39,7 +39,7 @@ int main(void)
      captured_step.simulation_time != step.simulation_time ||
      captured_step.background_J21 != background.J21 ||
      !nearly_equal(captured_step.background_rate_Hminus_pd,
-                   3.0 * 1.9699751793582524e-7) ||
+                   3.0 * 1.9736266279193468e-07) ||
      !nearly_equal(captured_step.background_rate_H2_diss,
                    3.0 * 1.39e-12) ||
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
@@ -47,7 +47,7 @@ int main(void)
                    3.0 * 1.55e-12) ||
 #endif
      !nearly_equal(captured_step.background_G0,
-                   3.0 * 2.803495007223459))
+                   3.0 * 2.807108997112031))
     return 1;
 
   radiation_rate_context_destroy(&context);

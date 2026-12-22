@@ -1,0 +1,10 @@
+#pragma once
+
+// CGS, CODATA 2018. Keep unit conversions independent of host macros.
+#define CHEM_KB_CGS 1.380649e-16
+#define CHEM_PLANCK_CGS 6.62607015e-27
+#define CHEM_PROTON_MASS_CGS 1.67262192369e-24
+#define CHEM_ELECTRON_MASS_CGS 9.1093837015e-28
+#define CHEM_EV_ERG 1.602176634e-12
+#define CHEM_EV_HZ (CHEM_EV_ERG / CHEM_PLANCK_CGS)
+#define CHEM_AVOGADRO 6.02214076e23

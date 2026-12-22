@@ -19,11 +19,14 @@ public:
   ReactionRateEvaluator(const ReactionRateEvaluator &) = delete;
   ReactionRateEvaluator &operator=(const ReactionRateEvaluator &) = delete;
 
+  void evaluate_continuum(const ChemStepData &step);
   void evaluate(const ChemStepData &step);
   // Uses the coefficients already present in workspace.rates.
   void evaluate_timescale();
 
 private:
+  double core_length(const ChemStepData &step) const;
+  void update_continuum(double l_core);
   void evaluate_chemical_energy_timescale();
   static double species_timescale(double abundance, double production,
                                  double destruction);

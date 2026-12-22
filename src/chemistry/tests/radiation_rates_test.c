@@ -69,12 +69,12 @@ int main(void)
     return 1;
   }
 
-  /* Fixed regression values from the pre-migration 200-bin lookup. */
+  /* CODATA conversions, 500 energy samples and 200 temperature bins. */
   if(!nearly_equal(rates.hminus_photodetachment_rate,
-                   1.9699751793582524e-7, 2.e-12) ||
+                   1.9736266279193468e-07, 2.e-12) ||
      !nearly_equal(rates.h2_photodissociation_rate, 1.39e-12, 1.e-14) ||
      !nearly_equal(rates.hd_photodissociation_rate, 1.55e-12, 1.e-14) ||
-     !nearly_equal(rates.g0, 2.803495007223459, 2.e-12)) {
+     !nearly_equal(rates.g0, 2.807108997112031, 2.e-12)) {
     fprintf(stderr, "J21=1 Teff=1e4: Hminus=%.17g H2=%.17g G0=%.17g\n",
             rates.hminus_photodetachment_rate,
             rates.h2_photodissociation_rate, rates.g0);
@@ -86,10 +86,10 @@ int main(void)
   if(!radiation_rate_uniform_background(&context, &background, &hot_rates))
     return 1;
   if(!nearly_equal(hot_rates.hminus_photodetachment_rate,
-                   1.255908313016088e-11, 2.e-12) ||
+                   1.2553474228739586e-11, 2.e-12) ||
      !nearly_equal(hot_rates.h2_photodissociation_rate, 1.39e-12, 1.e-14) ||
      !nearly_equal(hot_rates.hd_photodissociation_rate, 1.55e-12, 1.e-14) ||
-     !nearly_equal(hot_rates.g0, 0.010164195519360708, 2.e-12)) {
+     !nearly_equal(hot_rates.g0, 0.010163046642636547, 2.e-12)) {
     fprintf(stderr, "J21=1 Teff=1e5: Hminus=%.17g H2=%.17g G0=%.17g\n",
             hot_rates.hminus_photodetachment_rate,
             hot_rates.h2_photodissociation_rate, hot_rates.g0);

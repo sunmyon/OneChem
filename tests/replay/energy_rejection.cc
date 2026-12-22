@@ -48,8 +48,9 @@ static bool check_fixed_temperature(const chemistry::Model &model,
         solved, work, scratch) != CHEMISTRY_STATUS_OK)
     return false;
   const double h = cell.composition.H_number_fraction;
-  if(!(std::abs(solved.abund[sHM] / h / 6.48869916e-8 - 1.) < 1.e-5 &&
-       std::abs(solved.abund[sHII] / h / 0.0237397176 - 1.) < 1.e-5))
+  // Fixed-T reference with the shared CODATA constants and energy conversions.
+  if(!(std::abs(solved.abund[sHM] / h / 6.55303026e-8 - 1.) < 1.e-5 &&
+       std::abs(solved.abund[sHII] / h / 0.0241853698 - 1.) < 1.e-5))
     return false;
 
   // At zero charge no signed H- displacement preserves non-negativity.
@@ -134,9 +135,9 @@ static bool check(const chemistry::Model &model, bool nearby)
       if(!std::isfinite(value) || value < 0.) return false;
     if(!nearby) {
       const double h = cell.composition.H_number_fraction;
-      if(std::abs(y[sHM] / h / 6.48867e-8 - 1.) > 1.e-3 ||
-         std::abs(y[sHII] / h / 0.0237397 - 1.) > 1.e-3 ||
-         std::abs(state.specific_thermal_energy_cgs / 2.735313e12 - 1.) > 1.e-4 ||
+      if(std::abs(y[sHM] / h / 6.49271612e-8 - 1.) > 1.e-3 ||
+         std::abs(y[sHII] / h / 0.0237701114 - 1.) > 1.e-3 ||
+         std::abs(state.specific_thermal_energy_cgs / 2.73513483e12 - 1.) > 1.e-4 ||
          std::abs(y[sHI] + y[sHII] + y[sHM] + 2. * y[sH2I] - h) > 1.e-12 ||
          std::abs(y[sHeI] + y[sHeII] + y[sHeIII] - cell.composition.He_number_fraction) > 1.e-12 ||
          std::abs(y[sELEC] + y[sHM] - y[sHII] - y[sHeII] - 2. * y[sHeIII]) > 1.e-12)

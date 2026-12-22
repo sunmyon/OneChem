@@ -43,7 +43,12 @@ static bool check_ionization_threshold(const chemistry::Model &model)
 #else
   const double particles = 2. * h + he;
 #endif
-  // Bracket the ideal fully ionized limit, allowing for trace species floors.
+  // Initially neutral gas must supply the ionization energy as well as the
+  // thermal energy of the ionized particles at 1e5 K.
+  double binding_eV = 13.598 * h;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  binding_eV += (24.587 + 54.416) * he;
+#endif
   for(double factor : {0.99999, 1.00001}) {
     ChemState state{};
     state.abund[sHI] = h;
@@ -51,7 +56,8 @@ static bool check_ionization_threshold(const chemistry::Model &model)
     state.abund[sHeI] = he;
 #endif
     state.gamma = 5. / 3.;
-    state.utherm_cgs = factor * 1.5 * BOLTZMANN * 1.e5 * particles / PROTONMASS;
+    state.utherm_cgs = (binding_eV * eV_to_erg +
+                        factor * 1.5 * BOLTZMANN * 1.e5 * particles) / PROTONMASS;
     ChemWorkspace work{};
     if(chemistry::Driver{}.advance(env, 1.e-6, state, work, 1) != CHEMISTRY_STATUS_OK)
       return false;

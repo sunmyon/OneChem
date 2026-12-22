@@ -118,6 +118,72 @@ void chemistry::ReactionRateEvaluator::evaluate_timescale()
   return;
 }
 
+double chemistry::ReactionRateEvaluator::core_length(const ChemStepData &step) const {
+#if CHEMISTRY_UPDATE_CORE_LENGTH
+  return get_core_radius(environment_.rho_cgs, workspace_.thermodynamics.temperature);
+#else
+  return step.jeans_length;
+#endif
+}
+
+void chemistry::ReactionRateEvaluator::evaluate_continuum(const ChemStepData &step) {
+  update_continuum(core_length(step));
+#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
+  // Saha skips the network, but the cold free-bound emissivity uses capture rates.
+  const double T = workspace_.thermodynamics.temperature;
+  if(T < 500.) {
+    const RateTableView rates(*environment_.run->rate_tables, T);
+    workspace_.rates.forward[2] = rates.forward(2);
+    workspace_.rates.forward[7] = rates.forward(7);
+#if CHEMISTRY_HELIUM_COOLING
+    workspace_.rates.forward[4] = rates.forward(4);
+    workspace_.rates.forward[6] = rates.forward(6);
+#endif
+  }
+#endif
+}
+
+void chemistry::ReactionRateEvaluator::update_continuum(double l_core) {
+  auto *workspace = &workspace_;
+  workspace->continuum.tau = 0.;
+  workspace->continuum.reduction_factor = 1.;
+#if CHEMISTRY_CONT_OPACITY
+  const auto *environment = &environment_;
+  const double T_gas = workspace->thermodynamics.temperature;
+  const double rho_cgs = environment->rho_cgs;
+  struct opacities opac;
+
+  calc_continuum_opacities(
+      environment->run->continuum_opacity_tables, T_gas, rho_cgs, l_core,
+      &opac);
+
+#if CHEMISTRY_DUST_COOLING
+  double edot_dust = 0.;
+  const double metallicity = environment->metallicity;
+  double stellar_flux = 0.;
+#ifdef THERMAL_FEEDBACK
+  stellar_flux = environment->stellar_radiation_flux;
+#endif
+  workspace->continuum.dust_temperature = dust_temperature(
+      environment->run->dust_tables, rho_cgs, T_gas,
+      environment->global->cmb_temperature, metallicity, l_core,
+      stellar_flux, &opac, &edot_dust, workspace->diagnostics_enabled);
+  workspace->continuum.dust_cooling_rate = edot_dust;
+
+#ifdef RYTR_TAU_DUST
+  workspace->continuum.dust_kappa_planck = opac.kappa_dust_Planck;
+  if(workspace->continuum.dust_kappa_planck > 2.06 * metallicity)
+    workspace->continuum.dust_kappa_planck = 2.06 * metallicity;
+#endif
+
+#endif
+
+  const double tau_cont = opac.tau;
+  workspace->continuum.tau = tau_cont;
+  workspace->continuum.reduction_factor = 1./(1. + 3./4.*tau_cont*tau_cont);
+#endif
+}
+
 void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
   const auto *environment = &environment_;
   const auto *state = &state_;
@@ -134,11 +200,7 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
   const double nH = xh * n_nuclei;
 
   const double T_gas = workspace->thermodynamics.temperature;
-#if CHEMISTRY_UPDATE_CORE_LENGTH
-  const double l_core = get_core_radius(rho_cgs, T_gas);
-#else
-  const double l_core = step->jeans_length;
-#endif
+  const double l_core = core_length(step_data);
 #ifdef CHEMISTRY_METALLICITY
   const double metallicity = environment->metallicity;
 #endif
@@ -215,10 +277,10 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
 #ifdef CHEMISTRY_LW_SELF_SHIELDING
 #if CHEMISTRY_UPDATE_CORE_LENGTH
   const double column_H2 = l_core * n_nuclei * state->abund[sH2I];
-#ifdef CHEMISTRY_SPECIES_DEUTERIUM
   const double column_HI = l_core * n_nuclei * state->abund[sHI];
-  const double column_HD = l_core * n_nuclei * state->abund[sHDI];
   const double shield_HI = EachShield(column_HI, 1.49e-1, 1.62e+0, 2.85e23);
+#ifdef CHEMISTRY_SPECIES_DEUTERIUM
+  const double column_HD = l_core * n_nuclei * state->abund[sHDI];
   const double shield_H2 = EachShield(column_H2, 5.20e-3, 2.38e-1, 2.34e19);
 #endif
   const double shield_H2self = SelfShield(column_H2, T_gas,
@@ -229,8 +291,8 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
 #endif
 #else
   const double shield_H2self = step->shield_H2self;
-#ifdef CHEMISTRY_SPECIES_DEUTERIUM
   const double shield_HI = step->shield_HI;
+#ifdef CHEMISTRY_SPECIES_DEUTERIUM
   const double shield_H2 = step->shield_H2;
   const double shield_HDself = step->shield_HDself;
 #endif
@@ -240,7 +302,7 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
   const double f_print_H2self = 1.0;
 #endif
 #ifdef CHEMISTRY_LW_SELF_SHIELDING
-  k29_ext *= shield_H2self /* SphP[ithis].f_byHI*/;
+  k29_ext *= shield_H2self * shield_HI;
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
   k53_ext *= shield_HDself * shield_HI * shield_H2;
 #endif
@@ -258,54 +320,13 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
 #endif //CHEMISTRY_BACKGROUND_LW_RADIATION
 #endif // CHEMISTRY_LW_RADIATION
 
-  /****************************************************************************************************************/
-  /******************************** We evaluate continuum opacities here ******************************************/
-  /****************************************************************************************************************/
-
-#if CHEMISTRY_DUST_COOLING
-  double edot_dust = 0.;
-#endif
-
-  double tau_cont=0.;
-  workspace->continuum.tau = 0.;
-  workspace->continuum.reduction_factor = 1.;
-#if CHEMISTRY_CONT_OPACITY
-  struct opacities opac;
-
-  double dummy = calc_continuum_opacities(
-      environment->run->continuum_opacity_tables, T_gas, rho_cgs, l_core,
-      &opac);
-  tau_cont = opac.tau;
-
-#if CHEMISTRY_DUST_COOLING
-  double stellar_flux = 0.;
-#ifdef THERMAL_FEEDBACK
-  stellar_flux = environment->stellar_radiation_flux;
-#endif
-  workspace->continuum.dust_temperature = dust_temperature(
-      environment->run->dust_tables, rho_cgs, T_gas,
-      environment->global->cmb_temperature, metallicity, l_core,
-      stellar_flux, &opac, &edot_dust, workspace->diagnostics_enabled);
-  workspace->continuum.dust_cooling_rate = edot_dust;
-
-#ifdef RYTR_TAU_DUST
-  workspace->continuum.dust_kappa_planck = opac.kappa_dust_Planck;
-  if(workspace->continuum.dust_kappa_planck > 2.06 * metallicity)
-    workspace->continuum.dust_kappa_planck = 2.06 * metallicity;
-#endif
-
-  tau_cont = opac.tau;
-#endif
-
-  workspace->continuum.tau = tau_cont;
-  workspace->continuum.reduction_factor = 1./(1. + 3./4.*tau_cont*tau_cont);
-#endif
-  /****************************************************************************************************************/
-  /****************************************************************************************************************/
-  /****************************************************************************************************************/
+  update_continuum(l_core);
 
 #ifdef CHEMISTRY_INVERSE_REACTIONS
-  double n_crit = H_criticaldensity(nH, T_gas, nH*state->abund[sHI]*l_core, state->abund[sHI], state->abund[sELEC]);
+  const double tau_cont = workspace->continuum.tau;
+  // H_criticaldensity takes fractions and returns a density per H nucleus.
+  const double n_crit = H_criticaldensity(nH, T_gas, n_nuclei * state->abund[sHI] * l_core,
+                                          state->abund[sHI] / xh, state->abund[sELEC] / xh);
 
   workspace->rates.inverse[1] = rate_table.inverse(1);
   workspace->rates.inverse[2] = rate_table.inverse(2);
@@ -319,15 +340,11 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
   workspace->rates.inverse[30] = rate_table.inverse(30);
   workspace->rates.inverse[55] = rate_table.inverse(55);
 
-  //workspace->rates.inverse[1] *= nH / (n_crit + nH); //temporally
-  workspace->rates.inverse[18] *= nH / (n_crit + nH);
-
-  //printf("tau=%g n_crit=%g\n", tau_cont, n_crit);
-
-  workspace->rates.inverse[2] *= (1 - exp(-tau_cont)) * n_nuclei / (n_crit + n_nuclei);
-  workspace->rates.inverse[7] *= (1 - exp(-tau_cont)) * n_nuclei / (n_crit + n_nuclei);
-  //workspace->rates.inverse[2] *= (1 - exp(-tau_cont));
-  //workspace->rates.inverse[7] *= (1 - exp(-tau_cont));
+  const double suppression = nH / (n_crit + nH);
+  workspace->rates.inverse[18] *= suppression;
+  const double trapped = -expm1(-tau_cont) * suppression;
+  workspace->rates.inverse[2] *= trapped;
+  workspace->rates.inverse[7] *= trapped;
   workspace->rates.forward[25]        *= exp(-tau_cont);
 
   if(workspace->diagnostics_enabled){

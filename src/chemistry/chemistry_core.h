@@ -117,11 +117,8 @@ public:
   static void prepare_cell(const ChemEnvironment &environment, const ChemState &state,
                            double temperature, double duration_s, ChemStepData &step);
 private:
-  static void set_high_temperature_ionization_state(ChemState &state, ChemistryComposition composition);
-  static void evaluate_high_temperature_cooling(const ChemEnvironment &environment,
-      const ChemStepData &step, const ChemState &state, double temperature, ChemWorkspace &workspace);
   static int evolve_high_temperature(const ChemEnvironment &environment, const ChemStepData &step,
-      ChemState &state, double u_crit, double &remaining_time_s, ChemWorkspace &workspace);
+      ChemState &state, double &remaining_time_s, ChemWorkspace &workspace);
   static ChemSolverPlan select_solvers(double n_nuclei, double time_cooling,
       double time_chemistry, double time_remaining);
   static ChemistryStatus evaluate_timesteps(const ChemEnvironment &environment,

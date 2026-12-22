@@ -78,62 +78,42 @@ void chemistry::Driver::prepare_cell(const ChemEnvironment &env, const ChemState
 #endif
 }
 
-void chemistry::Driver::set_high_temperature_ionization_state(ChemState &state, ChemistryComposition composition)
+// Pay the binding energy before switching to optically thin ionized gas.
+// Only convert the active H and He reservoirs. In particular H in HD stays bound.
+static bool ionize_hot_gas(ChemState &state, double helium)
 {
-  const double xh = composition.H_number_fraction;
-#ifdef CHEMISTRY_SPECIES_HELIUM
-  const double xhe = composition.He_number_fraction;
+  ChemState ionized = state;
+  auto &x = ionized.abund;
+  const double hydrogen = x[sHI] + x[sHII] + x[sHM] + 2. * x[sH2I];
+  const double detached = x[sHM];
+  const double molecules = x[sH2I];
+  const double protons = x[sHI] + detached + 2. * molecules;
+  double cost_eV = 13.598 * protons + 4.48 * molecules + 0.78 * detached;
+  x[sELEC] += protons + detached;
+  x[sHII] = hydrogen;
+  x[sHI] = x[sHM] = x[sH2I] = 0.;
+#ifdef CHEMISTRY_SPECIES_H2_PLUS
+  // H2+ -> H + H+ (2.65 eV), followed by ionization of H.
+  cost_eV += (2.65 + 13.598) * x[sH2II];
+  x[sHII] += 2. * x[sH2II];
+  x[sELEC] += x[sH2II];
+  x[sH2II] = 0.;
 #endif
-  state.abund[sHI] = 1.e-10 * xh;
-  state.abund[sHII] = xh;
-  state.abund[sH2I] = 1.e-10 * xh;
-  state.abund[sHM] = 1.e-12 * xh;
-  state.abund[sELEC] = xh;
 #ifdef CHEMISTRY_SPECIES_HELIUM
-  state.abund[sHeI] = 1.e-10 * xhe;
-  state.abund[sHeII] = 1.e-10 * xhe;
-  state.abund[sHeIII] = xhe - state.abund[sHeI] - state.abund[sHeII];
-  state.abund[sELEC] += state.abund[sHeII] + 2.0 * state.abund[sHeIII];
+  cost_eV += 24.587 * x[sHeI] + 54.416 * (x[sHeI] + x[sHeII]);
+  x[sELEC] += 2. * x[sHeI] + x[sHeII];
+  x[sHeIII] += x[sHeI] + x[sHeII];
+  x[sHeI] = x[sHeII] = 0.;
 #endif
-  state.gamma = 5.0 / 3.0;
+  ionized.gamma = 5. / 3.;
+  ionized.utherm_cgs -= cost_eV * eV_to_erg / PROTONMASS;
+  if(chemistry_temperature(x, ionized.gamma, ionized.utherm_cgs, helium) < HIGH_TEMPERATURE_THRESHOLD)
+    return false;
+  state = ionized;
+  return true;
 }
 
-void chemistry::Driver::evaluate_high_temperature_cooling(const ChemEnvironment &env, const ChemStepData &cell_step, const ChemState &input, double temperature, ChemWorkspace &output)
-{
-  const auto *environment = &env;
-  const auto *step = &cell_step;
-  auto *state = &input;
-  auto *workspace = &output;
-
-  const double n_nuclei = environment->rho_cgs / PROTONMASS;
-  double energy_rate = -8.418e-26 * pow(temperature, 0.11) * n_nuclei * n_nuclei;
-
-  energy_rate -= 1.43e-27 * sqrt(temperature) *
-                 (1.0 + 4.0 * environment->composition.He_number_fraction /
-                       environment->composition.H_number_fraction) * n_nuclei * n_nuclei;
-
-#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
-  energy_rate -= continuum_cooling_rate_thin(
-      temperature, environment->rho_cgs, (double *) state->abund,
-      workspace->diagnostics_enabled, environment->composition.He_number_fraction);
-#endif
-#if CHEMISTRY_METAL_LINE_COOLING_SD93
-  energy_rate -= get_cooling_rate_SD93(environment->run->continuum_opacity_tables, temperature) * environment->metallicity *
-                 n_nuclei * n_nuclei;
-#endif
-  energy_rate += step->piHI * state->abund[sHI] * n_nuclei;
-  // Fully ionized helium has no photoheating. Its trace abundances are numerical floors.
-
-  workspace->evaluation.rhoU_dot_rad = energy_rate;
-  if(fabs(energy_rate) < 1.e-40) {
-    workspace->evaluation.t_cool_rad = MAX_REAL_NUMBER;
-  } else {
-    const double energy_density = state->utherm_cgs * environment->rho_cgs;
-    workspace->evaluation.t_cool_rad = energy_density / energy_rate;
-  }
-}
-
-int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const ChemStepData &cell_step, ChemState &input, double u_crit, double &remaining, ChemWorkspace &output)
+int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const ChemStepData &cell_step, ChemState &input, double &remaining, ChemWorkspace &output)
 {
   const auto *environment = &env;
   const auto *step = &cell_step;
@@ -141,11 +121,17 @@ int chemistry::Driver::evolve_high_temperature(const ChemEnvironment &env, const
   auto *workspace = &output;
   auto *remaining_time_s = &remaining;
 
-  while(*remaining_time_s > 0.0 && state->utherm_cgs > u_crit) {
+  if(!ionize_hot_gas(*state, environment->composition.He_number_fraction))
+    return 0;
+
+  while(*remaining_time_s > 0.0) {
     update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     const double temperature = workspace->thermodynamics.temperature;
+    if(temperature < HIGH_TEMPERATURE_THRESHOLD)
+      break;
 
-    evaluate_high_temperature_cooling(*environment, *step, *state, temperature, *workspace);
+    if(CoolingEvaluator(env, input, output).high_temperature(*step) != CHEMISTRY_STATUS_OK)
+      return 1;
 
     double dt = *remaining_time_s;
     if(workspace->evaluation.t_cool_rad != MAX_REAL_NUMBER)
@@ -184,7 +170,9 @@ ChemSolverPlan chemistry::Driver::select_solvers(double n_nuclei, double time_co
 
 #ifdef CHEMISTRY_HYBRID_IMPLICIT
   plan.timestep = time_remaining;
-  if(time_remaining > time_cooling || n_nuclei > N_EQCHEM) {
+  // Do not split off H2 binding energy when chemistry is stiff at high density.
+  if(time_remaining > time_cooling || n_nuclei > N_EQCHEM ||
+     (n_nuclei > 1.e9 && time_remaining > time_chemistry)) {
     plan.energy = ENERGY_SOLVER_IMPLICIT;
     plan.chemistry = CHEMISTRY_SOLVER_IMPLICIT;
   } else if(time_remaining > time_chemistry) {
@@ -247,21 +235,14 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 	   , step.shield_HI, step.shield_H2, step.shield_H2self, step.column_HI, step.column_H2, T_gas);
   }
 
-  // Test the energy needed for 1e5 K with the same particle count as the
-  // high-temperature branch. Keep the original abundances below the threshold.
-  ChemState ionized = *state;
-  set_high_temperature_ionization_state(ionized, environment->composition);
-  const double mu_ion = chemistry_molecular_weight(ionized.abund, environment->composition.He_number_fraction);
-  const double u_crit = BOLTZMANN * HIGH_TEMPERATURE_THRESHOLD /
-                        ((ionized.gamma - 1.) * PROTONMASS * mu_ion);
-  if(state->utherm_cgs > u_crit) {
-    *state = ionized;
-    if(evolve_high_temperature(*environment, step, *state, u_crit, dtime, *workspace))
-      return CHEMISTRY_STATUS_NOT_CONVERGED;
+  if(T_gas > HIGH_TEMPERATURE_THRESHOLD && n_nuclei <= N_EQCHEM) {
+    if(!integrate || dtime == 0.)
+      return CoolingEvaluator(env, input, output).high_temperature(step);
+    if(evolve_high_temperature(*environment, step, *state, dtime, *workspace))
+      return workspace->status == CHEMISTRY_STATUS_OK ? CHEMISTRY_STATUS_NOT_CONVERGED : workspace->status;
+    update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     if(dtime <= 0.0)
       return CHEMISTRY_STATUS_OK;
-
-    update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     T_gas = workspace->thermodynamics.temperature;
   }
 

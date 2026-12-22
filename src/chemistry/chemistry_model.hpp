@@ -81,7 +81,7 @@ ResourceOwner<ChemistryCoolingTables> load_molecular_cooling(const char *root) n
 #if CHEMISTRY_DUST_COOLING
 ResourceOwner<ChemistryDustTables> load_dust_opacity(const char *root) noexcept;
 #endif
-#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA || CHEMISTRY_METAL_LINE_COOLING_SD93
+#if CHEMISTRY_CONT_OPACITY || CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA || CHEMISTRY_METAL_LINE_COOLING_SD93
 ResourceOwner<ChemistryContinuumOpacityTables> load_continuum_opacity(const char *root) noexcept;
 #endif
 

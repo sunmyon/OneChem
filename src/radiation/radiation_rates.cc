@@ -4,14 +4,16 @@
 #include <stddef.h>
 #include <string.h>
 
-#define RADIATION_PLANCK 6.6262e-27
+#include "../chemistry/physical_constants.h"
+
+#define RADIATION_PLANCK CHEM_PLANCK_CGS
 #define RADIATION_LIGHT_SPEED 2.99792458e10
 /* Preserve the historical normalization, which used C_LIGHT while spectral
  * integrals used CLIGHT_REAL. */
 #define RADIATION_REFERENCE_LIGHT_SPEED 2.9979e10
-#define RADIATION_BOLTZMANN 1.3806e-16
-#define RADIATION_EV_TO_ERG 1.60184e-12
-#define RADIATION_EV_TO_HZ 2.41838e14
+#define RADIATION_BOLTZMANN CHEM_KB_CGS
+#define RADIATION_EV_TO_ERG CHEM_EV_ERG
+#define RADIATION_EV_TO_HZ CHEM_EV_HZ
 #define RADIATION_PI 3.14159265358979323846
 
 double radiation_hminus_photodetachment_cross_section(

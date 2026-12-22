@@ -4,6 +4,9 @@
 #include "chemistry_constants.h"
 #include "forward_rates.h"
 #include "chemistry_tables.h"
+#if defined(CHEMISTRY_SPECIES_DEUTERIUM) && !CHEMISTRY_HD_GP1998
+#include "hd_exchange.hpp"
+#endif
 
 static double rate_zero(double T)
 {
@@ -177,7 +180,7 @@ DEFINE_METAL_RATE_WRAPPERS(5)
 #endif
 #endif
 
-static double rate_1(double T)
+static double rate_1_janev(double T)
 {
   double x, x2, x3, x4, x5, x6, x7, x8;
 
@@ -190,9 +193,6 @@ static double rate_1(double T)
   x7 = x*x6;
   x8 = x*x7;
 
-  if(T/eV_to_K < 0.01)
-    return 0.;
-
   return exp(-32.71396786375
              + 13.53655609057      * x
              - 5.739328757388      * x2
@@ -202,6 +202,19 @@ static double rate_1(double T)
              - 0.00263197617559    * x6
              + 0.0001119543953861  * x7
              - 2.039149852002e-6   * x8);
+}
+
+// The Janev polynomial loses the activation tail at low T. Detailed
+// balance amplifies that error in three-body recombination near 1000 K.
+static double rate_1(double T)
+{
+  constexpr double join = 1.5e4;
+  if(T >= join)
+    return rate_1_janev(T);
+
+  // Cen (1992) temperature dependence normalized at the join.
+  const double shape = sqrt(T / join) * (1. + sqrt(join / 1.e5)) / (1. + sqrt(T / 1.e5));
+  return rate_1_janev(join) * shape * exp(-157809.1 * (1. / T - 1. / join));
 }
 
 static double rate_2_case_a(double T)
@@ -571,11 +584,33 @@ static double rate_32_default(double T) { return 3.7e-10*pow(T, 0.28)*exp(-43.0/
 static double rate_33_hirano(double T) { return 2.06e-10*pow(T, 0.396)*exp(-33.0/T) + 2.03e-9*pow(T, -0.332); }
 static double rate_33_default(double T) { return 3.7e-10*pow(T, 0.28); }
 static double rate_34_hirano(double T) { (void)T; return 1.0e-25; }
+#if CHEMISTRY_HD_GP1998
 static double rate_35(double T) { return 9.0e-11*exp(-3876.0/T); }
 static double rate_37_hirano(double T) { (void)T; return 1.6e-9; }
 static double rate_37_default(double T) { (void)T; return 2.1e-9; }
 static double rate_38(double T) { return 3.2e-11*exp(-3624.0/T); }
 static double rate_39(double T) { return 1.0e-9*exp(-464.0/T); }
+#else
+// Glover & Abel (2008), reactions 37 and 39, with ARCHE's 2000 K join.
+static double rate_35(double T) {
+  if(T >= 2000.) return 3.17e-10 * exp(-5207./T);
+  const double x = log10(T);
+  return pow(10., -56.4737 + x*(5.88886 + x*(7.19692 + x*(2.25069
+                   + x*(-2.16903 + x*0.317887)))));
+}
+static double rate_37(double T) {
+  // The extrapolated polynomial turns negative below 0.35 K on our
+  // 0.1 K grid. Hold the forward coefficient at its 1 K value below 1 K.
+  const double x = log10(fmax(T, 1.));
+  return 1.e-9 * (0.417 + x*(0.846 - 0.137*x));
+}
+static double rate_38(double T) {
+  return rate_35(T) * hd_exchange::reverse_factor(T, false);
+}
+static double rate_39(double T) {
+  return rate_37(T) * hd_exchange::reverse_factor(T, true);
+}
+#endif
 #ifdef CHEMISTRY_SPECIES_HD_PLUS
 static double rate_36(double T) { (void)T; return 6.4e-10; }
 static double rate_40(double T)
@@ -727,13 +762,16 @@ static constexpr auto forward_rates = [] {
   table[32] = rate_32_hirano;
   table[33] = rate_33_hirano;
   table[34] = rate_34_hirano;
-  table[37] = rate_37_hirano;
 #else
   table[31] = rate_zero;
   table[32] = rate_32_default;
   table[33] = rate_33_default;
   table[34] = rate_zero;
-  table[37] = rate_37_default;
+#endif
+#if CHEMISTRY_HD_GP1998
+  table[37] = CHEMISTRY_HIRANO ? rate_37_hirano : rate_37_default;
+#else
+  table[37] = rate_37;
 #endif
   table[35] = rate_35;
   table[38] = rate_38;

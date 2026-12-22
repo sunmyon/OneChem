@@ -31,6 +31,7 @@ make -C /Users/j/Desktop/codex/1ZONE BUILDDIR=build-custom EXEC=1ZONE_custom EXT
 | `ENZO` | 0 |
 | `O05` | HIRANO |
 | `HIRANO` | 0 |
+| `HD_GP1998` | 0 (GA08 forward rates with ARCHE detailed balance) |
 | `DUST_COOLING` | 1 when CHEMISTRY_METALLICITY is defined, otherwise 0 |
 | `MOLECULAR_LINE_COOLING` | 1 with carbon/oxygen species, otherwise 0 |
 | `METAL_LINE_COOLING_SD93` | 0 |
@@ -46,6 +47,22 @@ make -C /Users/j/Desktop/codex/1ZONE BUILDDIR=build-custom EXEC=1ZONE_custom EXT
 | `H2_PARTITION_EBM1989` | 0 |
 | `H2_PARTITION_I87` | 0 |
 | `H2_PARTITION_R85` | 0 |
+
+With deuterium enabled, reactions 35 and 37 use Glover & Abel (2008)
+reactions 37 and 39. Reactions 38 and 39 use the forward rates divided
+by their equilibrium constants. The model tabulates all four rates at
+initialization, independently of `CHEMISTRY_INVERSE_REACTIONS`. The ARCHE
+primordial prescription uses the spin-normalized HD partition table
+(2–6000 K, endpoints held outside the table), the equilibrium H2 fit
+with a BFM cap, and energy releases of 5.72e-14 and 6.31e-14 erg.
+The H2 fit switches at 200 and 1000 K. OneChem interpolates each rate
+across those joins. Below 1 K the ion forward rate is held at its 1 K
+value because the polynomial extrapolates to negative values on the grid.
+
+Set `CHEMISTRY_HD_GP1998=1` in the standalone make invocation or define
+the same macro in the host build to restore the previous four coefficients,
+including the HIRANO variant of reaction 37. The switch leaves the species
+list, HD line cooling and CMB heating unchanged.
 
 With no partition option selected, use the EBM1989 partition function fitted by
 Matsukoba, preserving the previous default (distinct from `H2_PARTITION_EBM1989`).

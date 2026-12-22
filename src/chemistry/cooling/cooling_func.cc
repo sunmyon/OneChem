@@ -979,7 +979,7 @@ static int gaussj3(double a[3][3], int n, double b[3][2], int m)
 #undef SWAP
 
 
-#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA || CHEMISTRY_METAL_LINE_COOLING_SD93
+#if CHEMISTRY_CONT_OPACITY || CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA || CHEMISTRY_METAL_LINE_COOLING_SD93
 struct ChemistryContinuumOpacityTables {
 public:
   ChemistryContinuumOpacityTables() = default;
@@ -1000,7 +1000,7 @@ private:
   double TMax_SD93 = 0., TMin_SD93 = 0.;
   int nT_SD93 = 0;
 #endif
-#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
+#if CHEMISTRY_CONT_OPACITY || CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   int read_opacities(const char *table_root);
   static void lntrim(char *str);
   static int opacity_upper_index(const double *grid, int size, double value);
@@ -1026,7 +1026,7 @@ private:
 chemistry::ResourceOwner<ChemistryContinuumOpacityTables> ChemistryContinuumOpacityTables::create(const char *table_root) noexcept {
   chemistry::ResourceOwner<ChemistryContinuumOpacityTables> tables{new(std::nothrow) ChemistryContinuumOpacityTables{}};
   if(!tables) return {};
-#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
+#if CHEMISTRY_CONT_OPACITY || CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
   if(!tables->read_opacities(table_root)) {  return {}; }
 #endif
 #if CHEMISTRY_METAL_LINE_COOLING_SD93
@@ -1369,6 +1369,9 @@ double continuum_cooling_rate_thin(double temperature, double density,
 }
 int output_cooling_rate(void) { return ContinuumEmission::output(); }
 
+#endif
+
+#if CHEMISTRY_CONT_OPACITY || CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA
 double ChemistryContinuumOpacityTables::calc_continuum_opacities(double T_gas,
     double rho_cgs, double l_Jeans, struct opacities *opac) const {
   const ChemistryContinuumOpacityTables *tables = this;

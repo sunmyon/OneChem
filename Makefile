@@ -214,6 +214,13 @@ OPT1  +=  -DCHEMISTRY_DIFF_ANALYTIC
 #OPT1  +=  -DCHEMISTRY_SPECIES_H2_PLUS
 
 OPT1  +=  -DCHEMISTRY_SPECIES_DEUTERIUM
+# Set to 1 for the legacy HD exchange rates (35, 37, 38, 39).
+ifdef CHEMISTRY_HD_GP1998
+ifneq ($(filter 0 1,$(CHEMISTRY_HD_GP1998)),$(CHEMISTRY_HD_GP1998))
+$(error CHEMISTRY_HD_GP1998 must be 0 or 1)
+endif
+OPT1 += -DCHEMISTRY_HD_GP1998=$(CHEMISTRY_HD_GP1998)
+endif
 #OPT1  +=  -DCHEMISTRY_SPECIES_HD_PLUS
 #OPT1  +=  -DCHEMISTRY_SPECIES_D_MINUS
 
@@ -441,6 +448,16 @@ OBJDIR_OBJS := $(addprefix $(BUILDDIR)/,$(OBJS))
 $(EXEC): $(OBJDIR_OBJS)
 	$(LINKER) $(LINKFLAGS) $(LDFLAGS) $(OBJDIR_OBJS) $(LIBS) -o $(EXEC)
 
+# Rebuild the HD rate producers and checks when switching models in-place.
+.PHONY: FORCE_HD_MODEL
+$(BUILDDIR)/hd_model: FORCE_HD_MODEL
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '$(filter -DCHEMISTRY_HD_GP1998%,$(OPT1))' | cmp -s - $@ || printf '%s\n' '$(filter -DCHEMISTRY_HD_GP1998%,$(OPT1))' > $@
+
+$(BUILDDIR)/src/chemistry/reaction_network/forward_rates.o \
+$(BUILDDIR)/src/chemistry/chemistry_model.o \
+$(BUILDDIR)/src/chemistry/tests/primordial_physics.o: $(BUILDDIR)/hd_model
+
 $(BUILDDIR)/%.o: %.c $(INCL)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
@@ -455,6 +472,16 @@ $(BUILDDIR)/%.o: %.cc $(INCL)
 # standalone build; builds its own binaries in build-replay*.
 check-energy-replay:
 	sh tests/replay/run_energy_step_replay.sh
+
+.PHONY: check-energy check-energy-bisection
+check-energy: check-energy-replay check-energy-rejection check-energy-bisection
+
+check-energy-bisection: $(BUILDDIR)/energy_bisection
+	$(BUILDDIR)/energy_bisection
+
+$(BUILDDIR)/energy_bisection: tests/replay/energy_bisection.cc src/chemistry/solver/energy_bisection.hpp
+	@mkdir -p $(dir $@)
+	$(CXX) -std=c++17 -O2 -Isrc $< -o $@
 
 .PHONY: check-energy-rejection
 check-energy-rejection:
@@ -516,3 +543,10 @@ $(BUILDDIR)/temperature_boundaries: $(BUILDDIR)/src/chemistry/tests/temperature_
 
 check-temperature-boundaries: $(BUILDDIR)/temperature_boundaries
 	$(abspath $(BUILDDIR))/temperature_boundaries src/chemistry
+
+.PHONY: check-primordial-physics
+$(BUILDDIR)/primordial_physics: $(BUILDDIR)/src/chemistry/tests/primordial_physics.o $(filter-out $(BUILDDIR)/src/standalone/main.o,$(OBJDIR_OBJS))
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
+
+check-primordial-physics: $(BUILDDIR)/primordial_physics
+	$(abspath $(BUILDDIR))/primordial_physics src/chemistry

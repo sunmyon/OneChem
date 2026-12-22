@@ -24,22 +24,13 @@ double chemistry_temperature(const double *abund, double gamma, double utherm_cg
 
 double chemistry_gamma_from_abundances(const double *abund, double T_gas, double helium)
 {
-  double n_H= abund[sHI] + abund[sHII] + abund[sHM] + 2*abund[sH2I];
-
-  double y_HI   = abund[sHI]   /n_H;
-  double y_HII  = abund[sHII]  /n_H;
-  double y_He   = helium;
-
-  double y_HM   = abund[sHM]   /n_H;
-  double y_H2   = abund[sH2I]  /n_H;
-  double y_elec = abund[sELEC] /n_H;
-
+  // All particle counts, including helium, are per rho / proton mass.
+  double x_other = abund[sHI] + abund[sHII] + abund[sHM] + helium + abund[sELEC];
 #ifdef CHEMISTRY_SPECIES_CARBON_OXYGEN
-  double y_metal = (abund[sCI] + abund[sCII] + abund[sCO] + abund[sCO2] +
-                    abund[sOI] + abund[sOH] + abund[sH2O] + abund[sO2]) / n_H;
-#else
-  double y_metal = 0.0;
+  x_other += abund[sCI] + abund[sCII] + abund[sCO] + abund[sCO2] +
+             abund[sOI] + abund[sOH] + abund[sH2O] + abund[sO2];
 #endif
+  const double x_H2 = abund[sH2I];
 
   double x = 6100.0/T_gas;
 
@@ -58,10 +49,8 @@ double chemistry_gamma_from_abundances(const double *abund, double T_gas, double
     gamma_H2_minus1_inv = 0.5*(5.0 + 2.0*x*x * exp(x)/(exp(x)-1.0)/(exp(x)-1.0));
 #endif
 
-  double sum_y= y_HI + y_HII + y_HM + y_He + y_elec + y_H2 + y_metal;
-  double denominator=1.5*(y_HI + y_HII + y_HM + y_He + y_elec + y_metal) + gamma_H2_minus1_inv * y_H2;
-
-  double gamma = 1.0+sum_y/denominator;
+  const double gamma = 1.0 + (x_other + x_H2) /
+      (1.5 * x_other + gamma_H2_minus1_inv * x_H2);
 
   if(gamma > 1.8 || gamma < 1.2){
     printf("Gamma odd![chemistry] gamma=%g T_gas=%g\n", gamma, T_gas);

@@ -79,6 +79,9 @@ void print_configuration(const ChemistryConfig &config) noexcept {
   entry("recombination", CHEMISTRY_CASE_B ? "CASE B" : "CASE A");
   entry("three-body H2 formation", !CHEMISTRY_THREE_BODY ? "off" : CHEMISTRY_THREE_BODY_ABEL02 ? "ABEL02" : CHEMISTRY_THREE_BODY_FLOW07 ? "FLOW07" : "FORR13");
   entry("H2 + H -> 3H", CHEMISTRY_MARTIN97 ? "MARTIN97" : "legacy density-dependent fit");
+#ifdef CHEMISTRY_SPECIES_DEUTERIUM
+  entry("HD exchange rates", CHEMISTRY_HD_GP1998 ? "GP1998 (legacy)" : "GA08 + ARCHE detailed balance");
+#endif
   entry("reaction-rate variant", CHEMISTRY_ENZO ? "ENZO" : CHEMISTRY_HIRANO ? "HIRANO / O05" : CHEMISTRY_O05 ? "O05" : CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA ? "Matsukoba" : "standard");
   toggle("H2 formation on dust", CHEMISTRY_H2_FORMATION_ON_DUST);
 #ifdef CHEMISTRY_INVERSE_REACTIONS
@@ -304,7 +307,7 @@ void ModelResourceDeleter::operator()(ChemistryCoolingTables *) const noexcept {
 #if !CHEMISTRY_DUST_COOLING
 void ModelResourceDeleter::operator()(ChemistryDustTables *) const noexcept {}
 #endif
-#if !CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA && !CHEMISTRY_METAL_LINE_COOLING_SD93
+#if !CHEMISTRY_CONT_OPACITY && !CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA && !CHEMISTRY_METAL_LINE_COOLING_SD93
 void ModelResourceDeleter::operator()(ChemistryContinuumOpacityTables *) const noexcept {}
 #endif
 
@@ -318,7 +321,7 @@ ChemistryStatus Model::initialize(const char *table_root) noexcept {
 #endif
   const auto status = rates_.build();
   if(status != CHEMISTRY_STATUS_OK) return status;
-#if CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA || CHEMISTRY_METAL_LINE_COOLING_SD93
+#if CHEMISTRY_CONT_OPACITY || CHEMISTRY_CONTINUUM_COOLING_MATSUKOBA || CHEMISTRY_METAL_LINE_COOLING_SD93
   continuum_opacity_ = load_continuum_opacity(table_root);
   if(!continuum_opacity_) return CHEMISTRY_STATUS_IO_ERROR;
 #endif
@@ -610,6 +613,19 @@ int chemistry::RateTables::tabulate(ChemistryRateTables *tables)
 #endif
   }
 
+#ifdef CHEMISTRY_INVERSE_REACTIONS
+  // Normalize the low-T 1/T law at the detailed-balance join, independently
+  // of the tabulation grid. The spectator H2 cancels from the equilibrium ratio.
+  constexpr double join57 = 500.;
+  const double binding_K = (2.*chem_e[sHI] - chem_e[sH2I]) * kJ_per_mol_to_eV * eV_to_erg / BOLTZMANN;
+  const auto association_volume = [binding_K](double T, double zH, double zH2) {
+    const double thermal_area = PLANCK * PLANCK / (M_PI * PROTONMASS * BOLTZMANN * T);
+    return zH2 / (zH * zH) * pow(thermal_area, 1.5) * exp(binding_K / T);
+  };
+  const double k57_join = forward_rate_table[58](join57) *
+      association_volume(join57, partition_H(join57), partition_H2(join57));
+#endif
+
   /* ----- Fill in tables over the range T_start to T_end. */
   for(int i=0 ; i<N_T ; i++){
     double z_H2I = partition_H2(T_table[i]);
@@ -728,7 +744,7 @@ int chemistry::RateTables::tabulate(ChemistryRateTables *tables)
       k_table_inverse[30][i] = k_table[30][i] * K_T;
     }
 
-    if(T_table[i] > 500.){
+    if(T_table[i] > join57){
       /****  HI + HI + HI -> HI + H2I  ****/
       dE   = (3*chem_e[sHI] - chem_e[sH2I] - chem_e[sHI]) * kJ_per_mol_to_eV *eV_to_erg/BOLTZMANN;
       Z_pf = z_HI * z_HI * z_HI / z_H2I / z_HI;
@@ -736,12 +752,9 @@ int chemistry::RateTables::tabulate(ChemistryRateTables *tables)
       K_T  = Z_pf * pow(Mass, 1.5) * pow(Ene, 1.5) * exp(-dE/T_table[i]);
       k_table_inverse[55][i] = k_table[55][i] * K_T;
 
-      /****  H2I + H2I -> H2I + HI + HI  ****/
-      dE   = (2*chem_e[sH2I] - 2*chem_e[sHI] - chem_e[sH2I]) * kJ_per_mol_to_eV *eV_to_erg/BOLTZMANN;
-      Z_pf = z_H2I * z_H2I / z_HI / z_HI / z_H2I;
-      Mass = m_H2I * m_H2I / m_HI / m_HI / m_H2I;
-      K_T  = Z_pf * pow(Mass, 1.5) * pow(Ene, -1.5) * exp(-dE/T_table[i]);
-      k_table[57][i] = k_table[58][i] * K_T;
+      k_table[57][i] = k_table[58][i] * association_volume(T_table[i], z_HI, z_H2I);
+    } else {
+      k_table[57][i] = k57_join * join57 / T_table[i];
     }
 #endif
   }

@@ -461,29 +461,30 @@ double H2cool_LowD_G15(double xnH,double T_K,double y_H,double y_H2,double y_e,d
 #ifdef CHEMISTRY_SPECIES_DEUTERIUM
 
 
-double HD_cooling_GP12(double nH, double T_gas,
-                       double radiation_temperature, double yHI, double yHDI,
-                       int diagnostics_enabled)
+// Energy loss per HD molecule (erg/s), evaluated for either temperature.
+static double hd_cooling_per_molecule(double nH, double n_HI, double temperature)
 {
-  double log10T = log10(T_gas);
-  double cool_rate_LOW_HD, cool_rate_LTE_HD, cool_rate_HD;
-  double rate;
+  if(temperature == 0.)
+    return 0.;  // A zero radiation temperature disables the background.
 
+  const double log10T = log10(temperature);
+  double cool_rate_LOW_HD;
   /* HD : Low-density cooling function (Lipovka et al. 2005) */
   /* ----- HD-H collision cooling : 1<n_H[cm^-3]<1E8 & 1E2<T_gas[K]<1E4 */
   /*       >> eq(4) & Table(1) in Lipovka et al. (2005) */
 
-  double n_HI;
+  // Below 1 cm^-3, extend the Lipovka fit linearly in the collider density.
+  const double fit_density = dmax(n_HI, 1.);
+  const double density_scale = n_HI / fit_density;
   double log10n_HI1, log10n_HI2, log10n_HI3, log10n_HI4;
-  n_HI  = yHI * nH;
-  log10n_HI1 = log10(n_HI);
+  log10n_HI1 = log10(fit_density);
   log10n_HI2 = log10n_HI1*log10n_HI1;
   log10n_HI3 = log10n_HI2*log10n_HI1;
   log10n_HI4 = log10n_HI3*log10n_HI1;
 
-  if(nH > 1. && nH < 1.e7){
+  if(nH < 1.e7){
     cool_rate_LOW_HD
-      = pow(10.0,
+      = density_scale * pow(10.0,
 	    ( -42.57688 +0.92433*log10n_HI1 +0.54962*log10n_HI2 -0.07676 *log10n_HI3 +0.00275    *log10n_HI4 )
 	    + ( +21.93385 +0.77952*log10n_HI1 -1.06447*log10n_HI2 +0.11864 *log10n_HI3 -0.00366    *log10n_HI4 ) * log10T
 	    + ( -10.19097 -0.54263*log10n_HI1 +0.62343*log10n_HI2 -0.07366 *log10n_HI3 +0.002514   *log10n_HI4 ) * pow(log10T, 2.)
@@ -494,9 +495,9 @@ double HD_cooling_GP12(double nH, double T_gas,
     cool_rate_LOW_HD = 0.;
 
   /* HD : LTE(High-density) cooling function */
-  /*       >> eq.(7) & Tanle(1) in Coppola et al. (2011) */
+  /*       >> eq.(7) & Table(1) in Coppola et al. (2011) */
 
-  cool_rate_LTE_HD
+  const double cool_rate_LTE_HD
     = pow(10.0,
 	  (- 55.5725
 	   + 56.649   * log10T
@@ -507,51 +508,25 @@ double HD_cooling_GP12(double nH, double T_gas,
 	   ));  //=[erg sec^-1]
 
 
-  rate = dmin(nH/1.e7, 1.);
-  cool_rate_HD = dmin(cool_rate_LTE_HD, cool_rate_LOW_HD*(1-rate) + cool_rate_LTE_HD*rate);  //=[erg sec^-1]
+  const double rate = dmin(nH / 1.e7, 1.);
+  return dmin(cool_rate_LTE_HD, cool_rate_LOW_HD * (1. - rate) + cool_rate_LTE_HD * rate);
+}
 
+double HD_cooling_GP12(double nH, double T_gas,
+                       double radiation_temperature, double yHI, double yHDI,
+                       int diagnostics_enabled)
+{
+  if(T_gas < 10. || T_gas > 3000.)
+    return 0.;
 
-  /* ---------- Heating by CMB */
-  /* --------- Cooling by HD : Flower et al. 2000 */
-  double aa,bb,omeg,phi,c1,c2,d1,d2,dens,y,x,w,dwdx;
-  double T_CMB, heat_rate, edot_HD;
-  aa   = -26.2982e0;
-  bb   = - 0.215807e0;
-  omeg =   2.03657e0;
-  phi  =   4.63258e0;
-  c1   =   0.283978e0;
-  c2   = - 1.27333e0;
-  d1   = - 2.08189e0;
-  d2   =   4.66288e0;
-
-  dens = yHI * nH;
-
-  /* Limit of this fitting (Flower et al 2000)*/
-  if (dens < 1.e0) dens=1.e0;
-  if (dens > 1.e8) dens=1.e8;
-  y = log10(dens);
-
-  heat_rate = 0;
-
-  x = log10(radiation_temperature);
-  w = 0.5 * y + aa * pow(x,bb) - sqrt( 0.25 * y*y + (c1*y+c2) * sin(omeg*x+phi) + (d1*y+d2) );
-
-  heat_rate = pow(10.0,w);  //=[erg sec^-1]
-
-  /* ---------- Cooling Rate by HD (-CMB) */
-  edot_HD = - yHDI * nH * (cool_rate_HD - heat_rate);
-  if (T_gas < 10.0 || T_gas > 3000.0)
-    edot_HD = 0.0;
-
+  const double n_HI = yHI * nH;
+  const double cooling = hd_cooling_per_molecule(nH, n_HI, T_gas);
+  const double heating = hd_cooling_per_molecule(nH, n_HI, radiation_temperature);
 #if CHEMISTRY_DEBUG
-  if(diagnostics_enabled){
-    printf("yHDI=%g nH=%g cool_HD=%g low=%g LTE=%g rate=%g heat=%g\n",
-	   yHDI, nH, cool_rate_HD, cool_rate_LOW_HD, cool_rate_LTE_HD, rate, heat_rate);
-  }
+  if(diagnostics_enabled)
+    printf("yHDI=%g nH=%g cool_HD=%g heat=%g\n", yHDI, nH, cooling, heating);
 #endif
-
-  /* ----- HD cooling rate per volume [erg/s/cm^3] */
-  return edot_HD;
+  return yHDI * nH * (heating - cooling);
 }
 
 double fesc_HD_fit(double T_K, double xNc_HD){

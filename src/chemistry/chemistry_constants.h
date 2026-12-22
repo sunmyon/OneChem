@@ -2,6 +2,8 @@
 
 #include "chemistry_build_config.h"
 
+#include "physical_constants.h"
+
 #define N_THREEBODY 1.0e14
 #define N_EQCHEM 1.0e18
 
@@ -9,22 +11,22 @@
 #define T_CMB0 2.728
 #endif
 
-#define eV_to_K 11606.0
-#define eV_to_erg 1.60184e-12
-#define eV_to_Hz 2.41838e14
-#define eV_to_um_inv 0.80669
-#define kJ_per_mol_to_eV 1.04e-2
+#define eV_to_K (CHEM_EV_ERG / CHEM_KB_CGS)
+#define eV_to_erg CHEM_EV_ERG
+#define eV_to_Hz CHEM_EV_HZ
+#define eV_to_um_inv (CHEM_EV_HZ / 2.99792458e14)
+#define kJ_per_mol_to_eV (1.e10 / (CHEM_AVOGADRO * CHEM_EV_ERG))
 
 #define Z_SUN 0.02
 #define DUST_TO_GAS_MASS_RATIO 0.00934
 #define STEFAN 5.6692e-5
 
 #ifndef PROTONMASS
-#define PROTONMASS 1.6726e-24
+#define PROTONMASS CHEM_PROTON_MASS_CGS
 #endif
 
 #ifndef BOLTZMANN
-#define BOLTZMANN 1.3806e-16
+#define BOLTZMANN CHEM_KB_CGS
 #endif
 
 #ifndef GRAVITY
@@ -32,11 +34,11 @@
 #endif
 
 #ifndef PLANCK
-#define PLANCK 6.6262e-27
+#define PLANCK CHEM_PLANCK_CGS
 #endif
 
 #ifndef ELECTRONMASS
-#define ELECTRONMASS 9.10953e-28
+#define ELECTRONMASS CHEM_ELECTRON_MASS_CGS
 #endif
 
 #ifndef MAX_REAL_NUMBER
