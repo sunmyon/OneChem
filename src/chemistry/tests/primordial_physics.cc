@@ -4,6 +4,7 @@
 #include "chemistry_tables.h"
 #include "chemistry_solver.h"
 #include "thermodynamics.h"
+#include "hydrogen_partition.hpp"
 #include "forward_rates.h"
 #include "reaction_rates.h"
 #include "cooling_func.h"
@@ -171,7 +172,10 @@ int main(int argc, char **argv)
   const double n = env.rho_cgs / PROTONMASS;
   const double nc = H_criticaldensity(n*H, T, step.column_HI, gas.abund[sHI]/H, gas.abund[sELEC]/H);
   const chemistry::RateTableView rates(table, T);
-  CHECK(std::abs(work.rates.inverse[18]/rates.inverse(18) - n*H/(nc + n*H)) < 1.e-12);
+  const double ratio = hydrogen::isolated_ratio(T,n,gas.abund,He);
+  CHECK(std::abs(work.rates.inverse[18]/rates.inverse(18) - n*H/(nc + n*H)/(ratio*ratio)) < 1.e-12);
+  CHECK(std::abs(work.rates.inverse[1]/rates.inverse(1) - ratio) < 1.e-12);
+  CHECK(std::abs(work.rates.forward[57]/rates.forward(57)*ratio*ratio-1.) < 1.e-12);
 #endif
   chemistry::CoolingEvaluator cooling(env, gas, work);
   work.continuum.reduction_factor = 1.;
@@ -187,6 +191,43 @@ int main(int argc, char **argv)
 #endif
 #ifdef CHEMISTRY_SAHA
   env.rho_cgs = 1.e20 * PROTONMASS;
+  // A pre-P28 hot collapse state is far from the occupied-level solution.
+  // Its tiny molecular abundance used to block a positivity-limited step.
+  {
+    ChemState old{};
+    old.abund[sHII]=.40144*H;
+    old.abund[sH2I]=7.9e-10*H;
+    old.abund[sHM]=2.1e-6*H;
+    old.abund[sELEC]=old.abund[sHII]-old.abund[sHM];
+    old.abund[sHI]=H-old.abund[sHII]-2.*old.abund[sH2I]-old.abund[sHM];
+#ifdef CHEMISTRY_SPECIES_HELIUM
+    old.abund[sHeI]=He;
+#endif
+    env.rho_cgs=1.e22*PROTONMASS;
+    work.thermodynamics.temperature=4.74e5;
+    auto reference=old;
+    reference.abund[sHII]=reference.abund[sELEC]=H;
+    reference.abund[sHI]=reference.abund[sHM]=reference.abund[sH2I]=0.;
+    CHECK(chemistry::SahaSolver{}.solve(env,old,work,1.)==CHEMISTRY_STATUS_OK);
+    CHECK(chemistry::SahaSolver{}.solve(env,reference,work,1.)==CHEMISTRY_STATUS_OK);
+    for(int i=0;i<N_SP;++i) CHECK(std::abs(old.abund[i]-reference.abund[i])<1.e-12);
+    env.rho_cgs=1.e20*PROTONMASS;
+  }
+  for(int initial : {sHI,sHII,sH2I}) {
+    ChemState pure{};
+    pure.abund[initial] = initial==sH2I ? .5*H : H;
+    if(initial==sHII) pure.abund[sELEC] = H;
+#ifdef CHEMISTRY_SPECIES_HELIUM
+    pure.abund[sHeI]=He;
+#endif
+    for(double temp : {2500., 2.e4, 2.e5}) {
+      auto cell=pure;
+      work.thermodynamics.temperature=temp;
+      std::printf("Saha initial %d T=%g\n", initial, temp);
+      CHECK(chemistry::SahaSolver{}.solve(env, cell, work, 1.) == CHEMISTRY_STATUS_OK);
+      CHECK(cell.abund[sHII]>0. && cell.abund[sHI]>0.);
+    }
+  }
   for(double T : {2000., 5000., 15000., 1.2e5}) {
     auto cell = gas;
     work.thermodynamics.temperature = T;
@@ -205,9 +246,23 @@ int main(int argc, char **argv)
     std::printf("Saha T=%g H2/H=%g e/H=%g charge=%g\n", T, cell.abund[sH2I]/H, cell.abund[sELEC]/H, charge);
 #if defined(CHEMISTRY_ENERGY_IMPLICIT) && !defined(CHEMISTRY_FIXED_TEMPERATURE)
     if(T > 1.e5) {
-      cell.gamma = chemistry_gamma_from_abundances(cell.abund, T, He);
+      cell.gamma = chemistry_energy_gamma(cell.abund, T, He, env.rho_cgs);
       cell.utherm_cgs = T * BOLTZMANN / ((cell.gamma - 1.) * PROTONMASS *
                                         chemistry_molecular_weight(cell.abund, He));
+      const double scale = env.rho_cgs/PROTONMASS;
+      const auto direct = hydrogen::direct(T,scale*cell.abund[sHI],scale*cell.abund[sH2I],
+                                          scale*He,scale*cell.abund[sELEC]+scale*cell.abund[sHM]);
+      const double ionization = (table.formation_energy_kj_mol[sHII]-table.formation_energy_kj_mol[sHI])*
+                                kJ_per_mol_to_eV*eV_to_erg;
+      const double K = 2./direct.z*pow(2.*M_PI*ELECTRONMASS*BOLTZMANN*T/(PLANCK*PLANCK),1.5)*
+                       exp(-ionization/(BOLTZMANN*T));
+      CHECK(std::abs(scale*cell.abund[sHII]*cell.abund[sELEC]/(K*cell.abund[sHI])-1.) < 5.e-5);
+      const double base = BOLTZMANN*T/(PROTONMASS*chemistry_molecular_weight(cell.abund,He)*
+                          (chemistry_gamma_from_abundances(cell.abund,T,He)-1.));
+      CHECK(std::abs((cell.utherm_cgs-base)*PROTONMASS/cell.abund[sHI]-direct.excitation)<2.e-4*eV_to_erg);
+      cell.gamma=5./3.;
+      CHECK(chemistry_invert_dense_energy(cell,env.rho_cgs,He));
+      CHECK(std::abs(chemistry_temperature(cell.abund,cell.gamma,cell.utherm_cgs,He)/T-1.)<1.e-10);
       chemistry::Driver::prepare_cell(env, cell, T, 1.e-10, step);
       work.continuum.tau = -1.;
       work.continuum.reduction_factor = -1.;
@@ -225,7 +280,7 @@ int main(int argc, char **argv)
       CHECK(std::abs(work.continuum.reduction_factor /
                      reference.continuum.reduction_factor - 1.) < 1.e-8);
       std::printf("Dense hot step T=%g H+/H=%g\n", work.thermodynamics.temperature, cell.abund[sHII]/H);
-      CHECK(cell.abund[sHII] < 0.95 * H);
+      CHECK(cell.abund[sHI] > 0.);
       auto equilibrium = gas;
       CHECK(chemistry::SahaSolver{}.solve(env, equilibrium, work, 1.) == CHEMISTRY_STATUS_OK);
       CHECK(std::abs(cell.abund[sHII] - equilibrium.abund[sHII]) < 1.e-9);

@@ -10,6 +10,7 @@
 #include "cooling_func.h"
 #include "forward_rates.h"
 #include "partition.h"
+#include "hydrogen_partition.hpp"
 #include "reaction_network.h"
 #include "thermodynamics.h"
 
@@ -101,4 +102,50 @@ void update_thermodynamic_state(const ChemState *state, ChemThermodynamicState *
   thermodynamics->molecular_weight = chemistry_molecular_weight(state->abund, helium);
   thermodynamics->temperature = state->utherm_cgs * (state->gamma - 1.0) *
       PROTONMASS * thermodynamics->molecular_weight / BOLTZMANN;
+}
+
+// LTE excitation is part of the stored specific energy in the Saha regime.
+// Retain the host's P = (gamma-1) rho u convention. Do not count excitation
+// as translational pressure or add another term to the reaction heating.
+double chemistry_energy_gamma(const double *a, double t, double he, double rho, double excitation)
+{
+  const double g = chemistry_gamma_from_abundances(a,t,he);
+#ifdef CHEMISTRY_SAHA
+  const double n = rho/PROTONMASS;
+  if(n > N_EQCHEM) {
+    if(excitation < 0.)
+      excitation = hydrogen::evaluate_state(t,n,a,he).excitation;
+    const double extra = a[sHI]*chemistry_molecular_weight(a,he)*excitation/(BOLTZMANN*t);
+    return 1. + 1./(1./(g-1.) + extra);
+  }
+#endif
+  return g;
+}
+
+bool chemistry_invert_dense_energy(ChemState &s, double rho, double he)
+{
+  // Fixed composition, with u(T) >= 3 kT / (2 mu m_p) for the H/He gas.
+  const double scale = s.utherm_cgs*PROTONMASS*chemistry_molecular_weight(s.abund,he)/BOLTZMANN;
+  double lo=0., hi=scale;
+  double t=(s.gamma-1.)*scale;
+  double last_t=0., last_residual=0.;
+  for(int i=0; i<64; ++i) {
+    const double g=chemistry_energy_gamma(s.abund,t,he,rho);
+    const double target=(g-1.)*scale;
+    if(!isfinite(target) || !(target>0.)) return false;
+    if(fabs(target-t)<1.e-11*t) {
+      s.gamma=g;
+      return true;
+    }
+    if(t>target) hi=t;
+    else lo=t;
+    // Safeguarded secant for the density-dependent caloric equation.
+    const double residual=t-target;
+    const double trial=(i>0 && residual!=last_residual) ?
+        t-residual*(t-last_t)/(residual-last_residual) : target;
+    last_t=t;
+    last_residual=residual;
+    t=(i<10 && trial>lo && trial<hi) ? trial : .5*(lo+hi);
+  }
+  return false;
 }

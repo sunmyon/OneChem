@@ -13,6 +13,7 @@
 #include "forward_rates.h"
 
 #include "partition.h"
+#include "hydrogen_partition.hpp"
 #include "reaction_network.h"
 #include "reaction_rates.h"
 #include "shielding.h"
@@ -339,6 +340,27 @@ void chemistry::ReactionRateEvaluator::evaluate(const ChemStepData &step_data) {
 
   workspace->rates.inverse[30] = rate_table.inverse(30);
   workspace->rates.inverse[55] = rate_table.inverse(55);
+
+  // Only rates constructed from detailed balance in chemistry_model.cc.
+  // The powers are the net HI multiplicities in each equilibrium constant.
+  const double r = hydrogen::isolated_ratio(T_gas, n_nuclei, state->abund,
+                                             environment->composition.He_number_fraction);
+  workspace->rates.inverse[1] *= r;
+  workspace->rates.inverse[2] /= r;
+  workspace->rates.inverse[7] *= r;
+  workspace->rates.inverse[8] *= r;
+  workspace->rates.inverse[13] /= r*r;
+#ifdef AIU
+  workspace->rates.inverse[16] /= r;
+#endif
+  workspace->rates.inverse[18] /= r*r;
+  workspace->rates.inverse[30] *= r;
+  workspace->rates.inverse[55] *= r*r;
+#ifdef CHEMISTRY_SPECIES_H2_PLUS
+  workspace->rates.forward[10] /= r;
+#endif
+  // The 1/T extrapolation inherits its normalization from the 500 K join.
+  workspace->rates.forward[57] /= r*r;
 
   const double suppression = nH / (n_crit + nH);
   workspace->rates.inverse[18] *= suppression;

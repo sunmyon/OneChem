@@ -599,7 +599,8 @@ double chemistry::EnergySolver::evaluate_residual(const EnergyInput &problem, Ch
 
   const double helium = environment->composition.He_number_fraction;
   state_trial.gamma =
-      chemistry_gamma_from_abundances(state_trial.abund, T_gas_new, helium);
+      chemistry_energy_gamma(state_trial.abund, T_gas_new, helium, environment->rho_cgs,
+          chemistry_solver == CHEMISTRY_SOLVER_SAHA ? work_trial.thermodynamics.hi_excitation_erg : -1.);
 
   double gamma_new = state_trial.gamma;
   double xmu_new = chemistry_molecular_weight(state_trial.abund, helium);
@@ -1662,7 +1663,9 @@ ChemistryStatus chemistry::SahaSolver::solve(const ChemEnvironment &env, ChemSta
     y_input[i] = state->abund[i] / xh;
 
   workspace->evaluation.err_chem = chem_saha_5sp(
-      environment->run->rate_tables, nH, T_gas, y_input);
+      environment->run->rate_tables, nH, T_gas, y_input,
+      n_nuclei * environment->composition.He_number_fraction,
+      &workspace->thermodynamics.hi_excitation_erg);
   if(!isfinite(workspace->evaluation.err_chem))
     return CHEMISTRY_STATUS_NOT_CONVERGED;
 

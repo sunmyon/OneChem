@@ -149,6 +149,7 @@ typedef struct {
 
 typedef struct {
   double temperature;      /* K */
+  double hi_excitation_erg; /* per neutral atom in Saha equilibrium */
   double molecular_weight;
 } ChemThermodynamicState;
 

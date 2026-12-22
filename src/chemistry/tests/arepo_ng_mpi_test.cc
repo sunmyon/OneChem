@@ -13,12 +13,17 @@ int main(int argc,char **argv) {
   chemistry::ArepoNgCell cell{}; cell.initialize(2,0);
   cell.abundance[sHI]=0.56-1e-4; cell.abundance[sH2I]=0.1;
   cell.abundance[sHII]=1e-4; cell.abundance[sELEC]=1e-4; cell.abundance[sHM]=1e-20;
-  assert(cell.update_thermodynamics(1e11));
+  assert(cell.update_thermodynamics(1e11,1e-20));
   assert(cell.gamma>1.3 && cell.gamma<5.0/3.0);
   cell.store_conserved(2);
   auto recovered=cell;
-  assert(recovered.recover_conserved(2,1e11));
+  assert(recovered.recover_conserved(2,1e11,1e-20));
   assert(std::abs(recovered.gamma-cell.gamma)<1e-14);
+  auto hot=cell;
+  const double u=hot.initialize_at_temperature(4.e4,1.e-4);
+  assert(u==hot.energy_at_temperature(4.e4,1.e-4));
+  assert(hot.update_thermodynamics(u,1.e-4));
+  assert(std::abs(hot.temperature_at_energy(u)/4.e4-1.)<1.e-12);
   ChemistryGlobalEnvironment global{}; global.scale_factor=1; global.cmb_temperature=2.728;
   std::vector<chemistry::ArepoNgWork> local(rank==0 ? 5 : (rank==1 ? 0 : 2));
   for(size_t i=0;i<local.size();++i) {

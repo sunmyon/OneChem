@@ -111,7 +111,7 @@ public:
   }
   void onBegrunAfterInit(simparticles *particles) override {
     for(gas_iterator p(particles);p();p++) {
-      if(!p->Chemistry.recover_conserved(p->getMass(),p->Utherm*unit_energy()))
+      if(!p->Chemistry.recover_conserved(p->getMass(),p->Utherm*unit_energy(),p->Density*All.UnitDensity_in_cgs))
         Terminate("CHEMISTRY: invalid saved particle composition");
       p->Pressure=p->get_pressure(); p->Csnd=p->get_sound_speed();
     }
@@ -184,23 +184,15 @@ public:
 #if ONECHEM_MODE != 0 && !defined(CHEMISTRY_SPECIES_HELIUM)
       p->Chemistry.He_number_fraction=w.result.composition.He_number_fraction;
 #endif
-      const double floor=std::max(All.MinEgySpec,p->Chemistry.energy_at_temperature(All.MinGasTemp)/unit_energy());
+      const double floor=std::max(All.MinEgySpec,p->Chemistry.energy_at_temperature(All.MinGasTemp,w.environment.density_cgs)/unit_energy());
       const double u=std::max(w.internal_energy_cgs/unit_energy(),floor);
       p->Energy+=p->getMass()*(u-p->Utherm);
       p->Utherm=u;
       p->Chemistry.store_conserved(p->getMass());
-      // The solver already converges gamma self-consistently with the returned
-      // abundances/energy (chemistry_solver.cc's energy residual uses the same O(1)
-      // chemistry_temperature()/chemistry_gamma_from_abundances() pair to do so).
-      // AREPO's own adapter (adapters/arepo/chem_balance.cc: compute_temp(),
-      // particle_chemistry_state_commit()) likewise just stores/reuses the solver's
-      // gamma directly, never re-solving it. Re-deriving it here via
-      // update_thermodynamics()'s 80-iteration bracketing was redundant; only the MinGasTemp
-      // floor clamp above can make the stored u differ from the solver's own u, in
-      // which case gamma is very slightly stale until the next chemistry step --
-      // exactly the same staleness AREPO already accepted.
       if(!(w.gamma>1) || !(w.gamma<2) || !std::isfinite(w.gamma)) Terminate("CHEMISTRY: invalid output gamma");
       p->Chemistry.gamma=w.gamma;
+      if(u==floor && !p->Chemistry.update_thermodynamics(u*unit_energy(),w.environment.density_cgs))
+        Terminate("CHEMISTRY: invalid post-floor thermodynamics");
       p->Pressure=p->get_pressure(); p->Csnd=p->get_sound_speed();
     }
     TIMER_STOP(CPU_CHEM_WRITEBACK);
@@ -241,17 +233,14 @@ void chemistry_ng_initialize_particle(sph_particle_data *p, bool initialize_ener
   // InitGasTemp is a known target temperature: set u and gamma together (O(1)) rather
   // than setting u from it and immediately re-solving that same u back to a
   // temperature via update_thermodynamics()'s bisection.
-  if(initialize_energy) p->Utherm=p->Chemistry.initialize_at_temperature(All.InitGasTemp)/unit_energy();
-  const double min_u=std::max(All.MinEgySpec,p->Chemistry.energy_at_temperature(All.MinGasTemp)/unit_energy());
-  if(p->Utherm<min_u) {
-    // Floor engaged: MinGasTemp is also a known temperature, so set directly.
-    p->Utherm=p->Chemistry.initialize_at_temperature(All.MinGasTemp)/unit_energy();
-  } else if(!initialize_energy) {
-    // Utherm came from the IC/restart file at an a priori unknown temperature.
-    if(!p->Chemistry.update_thermodynamics(p->Utherm*unit_energy()))
+  const double density_cgs=p->Density*All.UnitDensity_in_cgs;
+  if(initialize_energy) p->Utherm=p->Chemistry.initialize_at_temperature(All.InitGasTemp,density_cgs)/unit_energy();
+  const double min_u=std::max(All.MinEgySpec,p->Chemistry.energy_at_temperature(All.MinGasTemp,density_cgs)/unit_energy());
+  if(p->Utherm<min_u || !initialize_energy) {
+    p->Utherm=std::max(p->Utherm,min_u);
+    if(!p->Chemistry.update_thermodynamics(p->Utherm*unit_energy(),density_cgs))
       Terminate("CHEMISTRY: invalid IC composition or thermal energy");
   }
-  // else: initialize_energy path, not floored -- gamma was already set above.
   if(!(p->Chemistry.gamma>1) || !(p->Chemistry.gamma<2) || !std::isfinite(p->Chemistry.gamma))
     Terminate("CHEMISTRY: invalid IC composition or thermal energy");
   p->Chemistry.store_conserved(p->getMass());

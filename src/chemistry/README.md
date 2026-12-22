@@ -73,6 +73,43 @@ settings override its species-dependent default. HIRANO implies O05; ENZO and
 O05/HIRANO are incompatible. The Matsukoba switch also selects some reaction
 rate fits, as in the existing implementation.
 
+### Dense hydrogen (P28)
+
+The hydrogen partition sum uses levels 1 through 10 at all temperatures.
+Independent 4096-interval log grids tabulate the Boltzmann weights (1000 to
+1e7 K) and occupation probabilities (1e8 to 1e24 per cubic centimetre).
+The density grids extend linearly to unit occupation at zero density.
+The other out-of-range values are evaluated from the model directly.
+The immutable grids are shared across cells.
+
+The neutral hard-sphere radii are 1.5 j² Bohr radii for HI, 1.45 Angstrom for
+H2 and 0.50 Angstrom for HeI. The last two are fixed choices from Mihalas,
+Dappen & Hummer (1988), discussed by Rohrmann et al. (2002), MNRAS 335, 499.
+Positive ion microfields use the Holtsmark CDF and the mean-charge prescription
+of [Hummer & Mihalas (1988), equations 4.24–4.35](https://articles.adsabs.harvard.edu/pdf/1988ApJ...331..794H).
+The five-species solve holds the other species fixed. Electrons enter the
+charge equation but are excluded from the quasistatic ion field.
+This approximation omits screening, ion correlations and nonideal
+free-energy derivatives.
+
+The Saha Newton iteration updates both the occupations and their derivatives.
+Network rates derived by detailed balance include the corresponding powers of
+the occupied-to-isolated partition ratio at rate evaluation time. The
+fixed-rate chemical solve keeps those coefficients fixed for each solve.
+
+With CHEMISTRY_SAHA enabled above rho/mp = 1e18 cm^-3, specific thermal energy
+includes the mean excitation energy times the number of neutral H atoms per
+gram. Low-density nonequilibrium gas retains the original thermal energy
+definition. The energy residual counts excitation once. The stored gamma
+represents 1 + P/(rho u), not an adiabatic derivative. When setting an initial
+temperature use chemistry_energy_gamma with the physical density in cgs.
+The AREPO-NG temperature, energy and conserved-state conversion methods now
+require that density argument. Old dense snapshots omit this excitation
+energy, so the temperatures inferred from a given stored energy can change.
+
+Run `make check-hydrogen-partition check-primordial-physics` for direct sums,
+microfield reference values, Jacobian derivatives, Saha and thermal checks.
+
 Old presence-only physics names are accepted at the central compatibility
 boundary and mean enabled, including empty historical header definitions.
 When both spellings occur, the canonical option wins. Use canonical `=0` to

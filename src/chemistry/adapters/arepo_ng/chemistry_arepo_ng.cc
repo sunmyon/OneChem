@@ -58,20 +58,20 @@ static double cell_helium(const ArepoNgCell &cell) {
   return chemistry_default_composition(0.).He_number_fraction;
 #endif
 }
-bool ArepoNgCell::update_thermodynamics(double u) {
+bool ArepoNgCell::update_thermodynamics(double u, double density_cgs) {
   if(!(u>0) || !std::isfinite(u)) return false;
   double sum=0;
   for(double a: abundance) { if(a<0 || !std::isfinite(a)) return false; sum+=a; }
   if(!(sum>0) || !(abundance[sHI]+abundance[sHII]+abundance[sHM]+2*abundance[sH2I]>0)) return false;
   // Solve T = (gamma(T)-1) mu m_p u/k_B by bracketing; do not rely on stale gamma.
   const double coefficient = PROTONMASS/BOLTZMANN * chemistry_molecular_weight(abundance,cell_helium(*this)) * u;
-  double lo=0.1*coefficient, hi=coefficient;
+  double lo=0., hi=coefficient;
   for(int it=0; it<80; ++it) {
     const double t=0.5*(lo+hi);
-    const double g=chemistry_gamma_from_abundances(abundance,t,cell_helium(*this));
+    const double g=chemistry_energy_gamma(abundance,t,cell_helium(*this),density_cgs);
     if(t > (g-1)*coefficient) hi=t; else lo=t;
   }
-  gamma=chemistry_gamma_from_abundances(abundance,0.5*(lo+hi),cell_helium(*this));
+  gamma=chemistry_energy_gamma(abundance,0.5*(lo+hi),cell_helium(*this),density_cgs);
   return std::isfinite(gamma) && gamma>1 && gamma<2;
 }
 double ArepoNgCell::temperature_at_energy(double u) const {
@@ -82,14 +82,14 @@ double ArepoNgCell::temperature_at_energy(double u) const {
   // not a fixed constant.
   return (gamma-1.0) * PROTONMASS/BOLTZMANN * chemistry_molecular_weight(abundance,cell_helium(*this)) * u;
 }
-double ArepoNgCell::initialize_at_temperature(double temperature) {
+double ArepoNgCell::initialize_at_temperature(double temperature, double density_cgs) {
   if(!(temperature>0)) { gamma=std::numeric_limits<double>::quiet_NaN(); return 0; }
-  gamma=chemistry_gamma_from_abundances(abundance,temperature,cell_helium(*this));
+  gamma=chemistry_energy_gamma(abundance,temperature,cell_helium(*this),density_cgs);
   return BOLTZMANN*temperature/((gamma-1)*PROTONMASS*chemistry_molecular_weight(abundance,cell_helium(*this)));
 }
-double ArepoNgCell::energy_at_temperature(double temperature) const {
+double ArepoNgCell::energy_at_temperature(double temperature, double density_cgs) const {
   if(temperature<=0) return 0;
-  const double g=chemistry_gamma_from_abundances(abundance,temperature,cell_helium(*this));
+  const double g=chemistry_energy_gamma(abundance,temperature,cell_helium(*this),density_cgs);
   return BOLTZMANN*temperature/((g-1)*PROTONMASS*chemistry_molecular_weight(abundance,cell_helium(*this)));
 }
 bool ArepoNgCell::recover_composition(double mass) {
@@ -100,8 +100,8 @@ bool ArepoNgCell::recover_composition(double mass) {
   for(double a:abundance) if(!std::isfinite(a) || a<0) return false;
   return std::isfinite(metallicity) && metallicity>=0;
 }
-bool ArepoNgCell::recover_conserved(double mass, double u) {
-  return recover_composition(mass) && update_thermodynamics(u);
+bool ArepoNgCell::recover_conserved(double mass, double u, double density_cgs) {
+  return recover_composition(mass) && update_thermodynamics(u,density_cgs);
 }
 
 struct ArepoNgAdapter::Implementation {

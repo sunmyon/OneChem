@@ -1,3 +1,4 @@
+#include "hydrogen_partition.hpp"
 #include<stdio.h>
 #include<stdlib.h>
 #include<math.h>
@@ -239,19 +240,7 @@ double E_H2_BFM(int iv,int J){
 
 double partition_H(double T_gas)
 {
-  double z_H = 2.0;
-
-  if(T_gas > 1.0e4){
-    z_H=0.0;
-    int nlevel;
-    for(nlevel=1;nlevel<=10;nlevel++){
-      double dn = (double) nlevel;
-      double En = (1.0-1.0/(dn*dn)) * 13.598 * eV_to_erg;
-      z_H += 2.0 * dn*dn * exp(- En/(BOLTZMANN * T_gas));
-    }
-  }
-
-  return z_H;
+  return hydrogen::thermal(T_gas).isolated;
 }
 
 
@@ -338,4 +327,209 @@ double partition_H2(double temperature)
 #else
   return partition_H2_EBM1989_fitted_by_Matsukoba(temperature);
 #endif
+}
+
+namespace hydrogen {
+namespace {
+constexpr int bins = 4096;
+constexpr double a0 = 5.29177210903e-9; // cm
+constexpr double sphere = 4.*M_PI/3.;
+constexpr double radius[] = {1.5*a0, 1.45e-8, .50e-8};
+// Fixed H2 and HeI radii: Mihalas, Dappen & Hummer (1988), as quoted
+// by Rohrmann et al. (2002), MNRAS 335, 499, sections 2 and 4.
+enum Axis { temperature, atom, molecule, helium, ion, axes };
+struct Level {
+  double energy, weight, volume[3], critical;
+};
+struct Physics {
+  Level level[levels];
+  Physics() {
+    for(int i=0; i<levels; ++i) {
+      const double j=i+1., q=j*j;
+      auto &l=level[i];
+      l.energy=13.598*eV_to_erg*(1.-1./q);
+      l.weight=2.*q;
+      for(int s=0; s<3; ++s) {
+        const double r=1.5*q*a0+radius[s];
+        l.volume[s]=sphere*r*r*r;
+      }
+      // Hummer & Mihalas 1988, eq. 4.24. Field in atomic units.
+      const double K=j<=3 ? 1. : (16./3.)*q/((j+1)*(j+1))*(j+7./6.)/(q+j+.5);
+      l.critical=K/(16.*q*q);
+    }
+  }
+};
+const Physics &physics() {
+  static const Physics p;
+  return p;
+}
+}
+
+// HM88 eqs. 4.26-27. Integrate the PDF over field first, then x=t^2.
+// The large-field expansion integrates each term of exp(-x^(3/2)).
+double holtsmark(double beta) {
+  if(beta >= 32.) {
+    static const auto coefficients=[] {
+      Row c{};
+      for(int k=1; k<=levels; ++k) {
+        const double p=1.5*k;
+        c.v[k-1]=(k%2 ? 1. : -1.)*2./M_PI*(1.+p)*tgamma(p)*sin(M_PI*p/2.)/tgamma(k+1.);
+      }
+      return c;
+    }();
+    const double r=1./(beta*sqrt(beta));
+    double tail=0.;
+    for(int k=levels-1;k>=0;--k) tail=(tail+coefficients.v[k])*r;
+    return 1.-tail;
+  }
+  if(beta < .05) {
+    // sin(x)-x cos(x) = x^3/3 - x^5/30 + ...
+    const double b2=beta*beta;
+    return 4./(3.*M_PI)*beta*b2*(1./3.+b2*(-tgamma(10./3.)/30.+
+             b2*(tgamma(14./3.)/840.-b2*tgamma(6.)/45360.)));
+  }
+  constexpr int steps=1024;
+  constexpr double h=4./steps;
+  double sum=0.;
+  for(int m=1;m<steps;++m) {
+    const double t=m*h, z=beta*t*t;
+    sum+=(m%2 ? 4. : 2.)*exp(-t*t*t)*(sin(z)-z*cos(z))/t;
+  }
+  return sum*4.*h/(3.*M_PI);
+}
+
+namespace {
+struct Sample { Row value, slope; };
+Sample exact(Axis axis, double x, bool slope=true) {
+  Sample s{};
+  const auto &p=physics();
+  const double field=axis==ion ? pow(sphere*x*a0*a0*a0,2./3.) : 0.;
+  for(int j=0;j<levels;++j) {
+    const auto &l=p.level[j];
+    if(axis==temperature) s.value.v[j]=l.weight*exp(-l.energy/(BOLTZMANN*x));
+    else if(axis==ion) {
+      if(x==0.) {
+        s.value.v[j]=1.;
+        s.slope.v[j]=-1.25*sqrt(2./M_PI)*sphere*a0*a0*a0/pow(l.critical,1.5);
+      } else {
+        const double b=l.critical/field;
+        s.value.v[j]=holtsmark(b);
+        if(slope) s.slope.v[j]=-(holtsmark(b*1.00001)-holtsmark(b*.99999))/(3.e-5*x);
+      }
+    } else {
+      const double v=l.volume[axis-atom];
+      s.value.v[j]=exp(-x*v);
+      s.slope.v[j]=-v*s.value.v[j];
+    }
+  }
+  return s;
+}
+struct Grid {
+  double low, high, scale;
+  Row data[bins+1];
+  Axis axis;
+  explicit Grid(Axis a):low(a==temperature ? 1.e3 : 1.e8),
+      high(a==temperature ? 1.e7 : 1.e24), scale(bins/log(high/low)), axis(a) {
+    for(int i=0;i<=bins;++i)
+      data[i]=exact(axis,low*exp(i/scale),false).value;
+  }
+  Sample at(double x) const {
+    if(!(x>=0.)) {
+      Sample invalid{};
+      for(auto &v:invalid.value.v) v=NAN;
+      return invalid;
+    }
+    if(x<low && axis!=temperature) {
+      // Interpolate from the exact zero-density limit, without log(0).
+      Sample s;
+      for(int j=0;j<levels;++j) {
+        s.slope.v[j]=(data[0].v[j]-1.)/low;
+        s.value.v[j]=1.+x*s.slope.v[j];
+      }
+      return s;
+    }
+    if(x<low || x>high) return exact(axis,x);
+    const double u=log(x/low)*scale;
+    const int i=u>=bins ? bins-1 : int(u);
+    Sample s;
+    for(int j=0;j<levels;++j) {
+      const double delta=data[i+1].v[j]-data[i].v[j];
+      s.value.v[j]=data[i].v[j]+(u-i)*delta;
+      s.slope.v[j]=delta*(scale/x);
+    }
+    return s;
+  }
+};
+const Grid &grid(Axis a) {
+  static const Grid g[]={Grid(temperature),Grid(atom),Grid(molecule),Grid(helium),Grid(ion)};
+  return g[a];
+}
+Result combine(const Row &b, const Row &he, const Sample &h, const Sample &h2,
+               const Sample &c, double ion_derivative) {
+  Result r{};
+  const auto &p=physics();
+  for(int j=0;j<levels;++j) {
+    const double f=b.v[j]*he.v[j], a=h.value.v[j], m=h2.value.v[j], w=c.value.v[j];
+    const double weight=f*a*m*w;
+    r.z+=weight;
+    r.excitation+=weight*p.level[j].energy;
+    r.d_hi+=f*m*w*h.slope.v[j];
+    r.d_h2+=f*a*w*h2.slope.v[j];
+    r.d_hp+=f*a*m*c.slope.v[j];
+  }
+  r.excitation/=r.z;
+  r.d_hi/=r.z;
+  r.d_h2/=r.z;
+  r.d_hp*=ion_derivative/r.z;
+  return r;
+}
+}
+
+Thermal thermal(double t) {
+  Thermal result{grid(temperature).at(t).value,0.};
+  for(double b:result.b.v) result.isolated+=b;
+  return result;
+}
+Fixed fixed(double scale, const double *a, double he) {
+#ifdef CHEMISTRY_SPECIES_HELIUM
+  he=scale*a[sHeI];
+#endif
+  Fixed f{grid(helium).at(he).value,0.,0.};
+  for(int i=0;i<sSTORED_END;++i) {
+    const int charge=chemistry_species_definition(static_cast<SPECIES>(i))->charge;
+    if(i!=sHII && charge>0) {
+      f.ions+=scale*a[i];
+      f.charge+=charge*scale*a[i];
+    }
+  }
+  return f;
+}
+Result evaluate(const Thermal &t, const Fixed &f, double hi, double h2, double hp) {
+  const double ions=f.ions+hp;
+  // HM88 mean positive charge approximation (4.34), electrons excluded.
+  const double z=ions>0. ? (f.charge+hp)/ions : 1.;
+  const double root=sqrt(z);
+  return combine(t.b,f.helium,grid(atom).at(hi),grid(molecule).at(h2),
+                 grid(ion).at(ions*z*root),root*(1.5-.5*z));
+}
+Result evaluate_state(double t,double scale,const double *a,double he) {
+  return evaluate(thermal(t),fixed(scale,a,scale*he),scale*a[sHI],scale*a[sH2I],scale*a[sHII]);
+}
+double isolated_ratio(double t,double scale,const double *a,double he) {
+  // At <=2000 K, sum_{j>1} B_j/B_1 < 8e-24 and w_j <= w_1.
+  // Keep the density-dependent ground state, including in the low-T k57 join.
+  const auto f=fixed(scale,a,scale*he);
+  if(t<=2000.) {
+    const double hp=scale*a[sHII], ions=f.ions+hp;
+    const double z=ions>0. ? (f.charge+hp)/ions : 1.;
+    return f.helium.v[0]*grid(atom).at(scale*a[sHI]).value.v[0]*
+           grid(molecule).at(scale*a[sH2I]).value.v[0]*grid(ion).at(ions*z*sqrt(z)).value.v[0];
+  }
+  const auto b=thermal(t);
+  return evaluate(b,f,scale*a[sHI],scale*a[sH2I],scale*a[sHII]).z/b.isolated;
+}
+Result direct(double t,double hi,double h2,double he,double ions) {
+  return combine(exact(temperature,t).value,exact(helium,he).value,exact(atom,hi),
+                 exact(molecule,h2),exact(ion,ions),1.);
+}
 }

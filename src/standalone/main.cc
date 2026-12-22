@@ -414,7 +414,7 @@ static int run_single_chemistry_step(const char *path, int diagnostic_mode,
   for(int species = 0; species < sSTORED_END; species++)
     sph_out.Abund[species] = composition.H_number_fraction * abundance[species];
   sph_out.Gamma = gamma_input > 1.0 ? gamma_input :
-      chemistry_gamma_from_abundances(sph_out.Abund, temperature, composition.He_number_fraction);
+      chemistry_energy_gamma(sph_out.Abund, temperature, composition.He_number_fraction, sph_in.rho_cgs);
   double molecular_weight = chemistry_molecular_weight(sph_out.Abund, composition.He_number_fraction);
   double utherm_cgs = BOLTZMANN * temperature /
       ((sph_out.Gamma - 1.0) * molecular_weight * PROTONMASS);
@@ -1099,7 +1099,7 @@ static void run_chem_rerun_record(const ChemRerunRecord *record,
   for(int species = 0; species < sSTORED_END; species++)
     sph_out.Abund[species] = composition.H_number_fraction * record->abundance[species];
   sph_out.Gamma = record->gamma_input > 1.0 ? record->gamma_input :
-      chemistry_gamma_from_abundances(sph_out.Abund, record->temperature, composition.He_number_fraction);
+      chemistry_energy_gamma(sph_out.Abund, record->temperature, composition.He_number_fraction, sph_in.rho_cgs);
   double molecular_weight = chemistry_molecular_weight(sph_out.Abund, composition.He_number_fraction);
   double utherm_cgs = BOLTZMANN * record->temperature /
       ((sph_out.Gamma - 1.0) * molecular_weight * PROTONMASS);
@@ -2775,7 +2775,7 @@ int initialize_cells(double z, double theta){
       abund[sH2O] = SphP[i].H2O;
       abund[sO2] = SphP[i].O2;
 #endif
-      SphP[i].Gamma = chemistry_gamma_from_abundances(abund, T0, composition.He_number_fraction);
+      SphP[i].Gamma = chemistry_energy_gamma(abund, T0, composition.He_number_fraction, rho0);
     }
 #endif
 

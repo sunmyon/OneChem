@@ -550,3 +550,10 @@ $(BUILDDIR)/primordial_physics: $(BUILDDIR)/src/chemistry/tests/primordial_physi
 
 check-primordial-physics: $(BUILDDIR)/primordial_physics
 	$(abspath $(BUILDDIR))/primordial_physics src/chemistry
+
+.PHONY: check-hydrogen-partition
+$(BUILDDIR)/hydrogen_partition: $(BUILDDIR)/src/chemistry/tests/hydrogen_partition.o $(filter-out $(BUILDDIR)/src/standalone/main.o,$(OBJDIR_OBJS))
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ $(LIBS) -o $@
+
+check-hydrogen-partition: $(BUILDDIR)/hydrogen_partition
+	$<

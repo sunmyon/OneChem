@@ -18,8 +18,8 @@
 #error "Fixed-temperature chemistry does not use the implicit energy solver"
 #endif
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
-static void impose_fixed_temperature(ChemState &state, double temperature, double helium) {
-  state.gamma = chemistry_gamma_from_abundances(state.abund, temperature, helium);
+static void impose_fixed_temperature(ChemState &state, double temperature, double helium, double rho) {
+  state.gamma = chemistry_energy_gamma(state.abund, temperature, helium, rho);
   state.utherm_cgs = BOLTZMANN * temperature /
       ((state.gamma - 1) * PROTONMASS * chemistry_molecular_weight(state.abund, helium));
 }
@@ -217,7 +217,12 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
   if(!(environment->run->fixed_temperature > 0) || environment->run->fixed_temperature > 1.e5 ||
      !isfinite(environment->run->fixed_temperature))
     return CHEMISTRY_STATUS_INVALID_ARGUMENT;
-  impose_fixed_temperature(*state, environment->run->fixed_temperature, environment->composition.He_number_fraction);
+  impose_fixed_temperature(*state, environment->run->fixed_temperature, environment->composition.He_number_fraction, env.rho_cgs);
+#endif
+#if defined(CHEMISTRY_SAHA) && !defined(CHEMISTRY_FIXED_TEMPERATURE)
+  if(env.rho_cgs/PROTONMASS > N_EQCHEM &&
+     !chemistry_invert_dense_energy(*state, env.rho_cgs, env.composition.He_number_fraction))
+    return CHEMISTRY_STATUS_NOT_CONVERGED;
 #endif
   update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
   double T_gas = workspace->thermodynamics.temperature;
@@ -370,17 +375,27 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 #endif  // !CHEMISTRY_FIXED_TEMPERATURE
       }
 
+#if defined(CHEMISTRY_SAHA) && !defined(CHEMISTRY_FIXED_TEMPERATURE)
+    if(n_nuclei > N_EQCHEM && solvers.energy == ENERGY_SOLVER_EXPLICIT &&
+       !chemistry_invert_dense_energy(*state, rho_cgs, env.composition.He_number_fraction))
+      return CHEMISTRY_STATUS_NOT_CONVERGED;
+#endif
     t_now += dt;
 
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
-    impose_fixed_temperature(*state, environment->run->fixed_temperature, environment->composition.He_number_fraction);
+    impose_fixed_temperature(*state, environment->run->fixed_temperature, environment->composition.He_number_fraction, env.rho_cgs);
 #endif
     update_thermodynamic_state(state, &workspace->thermodynamics, environment->composition.He_number_fraction);
     T_gas = workspace->thermodynamics.temperature;
 
 #if defined(CHEMISTRY_TEMPERATURE_MAX) && !defined(CHEMISTRY_FIXED_TEMPERATURE)
-    if(T_gas > CHEMISTRY_TEMPERATURE_MAX)
-      state->utherm_cgs *= CHEMISTRY_TEMPERATURE_MAX / T_gas;
+    if(T_gas > CHEMISTRY_TEMPERATURE_MAX) {
+      T_gas = CHEMISTRY_TEMPERATURE_MAX;
+      state->gamma = chemistry_energy_gamma(state->abund, T_gas, env.composition.He_number_fraction, rho_cgs);
+      state->utherm_cgs = BOLTZMANN*T_gas /
+          ((state->gamma-1.)*PROTONMASS*workspace->thermodynamics.molecular_weight);
+      workspace->thermodynamics.temperature = T_gas;
+    }
 #endif
 
 #ifdef CHEMISTRY_FIXED_TEMPERATURE
