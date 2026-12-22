@@ -57,6 +57,30 @@ int main(int argc, char **argv)
   env.run = &created.model->run();
   env.composition = chemistry_default_composition(0.);
   const double H = env.composition.H_number_fraction;
+#ifdef CHEMISTRY_SPECIES_DEUTERIUM
+  // Isolate D + H2 -> H + HD. All changes must use one reaction extent,
+  // even when a single step converts a substantial fraction of the D.
+  {
+    ChemRates rates{};
+    rates.network=env.run->network;
+    rates.forward[35]=1.e-10;
+    double y[N_SP]={};
+    y[sDI]=env.composition.D_number_fraction/H;
+    y[sH2I]=0.1;
+    y[sHI]=1.-2.*y[sH2I];
+#ifdef CHEMISTRY_SPECIES_HELIUM
+    y[sHeI]=env.composition.He_number_fraction/H;
+#endif
+    const double d=y[sDI], h=y[sHI], m=y[sH2I];
+    CHECK(chemistry::ExplicitSolver::update_simultaneously(1.e8,1000.,y,&rates,env.composition));
+    const double extent=10.*d*m/(1.+10.*(d+m));
+    CHECK(std::abs(y[sHDI]-extent)<1.e-14);
+    CHECK(std::abs(y[sHI]-h-extent)<1.e-14);
+    CHECK(std::abs(y[sH2I]-m+extent)<1.e-14);
+    CHECK(std::abs(y[sDI]-d+extent)<1.e-14);
+    CHECK(std::abs(chemistry_net_charge(y))<1.e-14);
+  }
+#endif
   const double He = env.composition.He_number_fraction;
   CHECK(std::abs(H + 4.*He - 1.) < 1.e-14);
   CHECK(std::abs(kJ_per_mol_to_eV - 0.01036426965626) < 1.e-13);

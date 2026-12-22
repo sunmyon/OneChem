@@ -4,6 +4,7 @@
 #include "thermodynamics/thermodynamics.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <climits>
 #include <numeric>
 #include <limits>
@@ -199,6 +200,11 @@ ChemistryStatus ArepoNgAdapter::advance(const ChemistryGlobalEnvironment &global
     w.environment.diagnostic_id=w.id;
     w.environment.composition_mode=static_cast<ChemistryCompositionMode>(ONECHEM_MODE);
     w.status=Driver{}.advance(*p.model,step,p.workspace,w.environment,w.duration_s,options,s,w.result);
+    if(w.status!=CHEMISTRY_STATUS_OK) {
+      std::fprintf(stderr,"CHEMISTRY: ID=%llu status=%d dt=%.17g rho=%.17g\n",
+                   (unsigned long long)w.id,w.status,w.duration_s,w.environment.density_cgs);
+      return;
+    }
     w.internal_energy_cgs=s.specific_thermal_energy_cgs; w.gamma=s.gamma;
   };
   for(unsigned long long round=0; round<rounds; ++round) {

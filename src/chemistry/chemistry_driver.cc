@@ -11,6 +11,8 @@
 #include "shielding.h"
 #include "chemistry_solver.h"
 #include "fixed_rate_solver.hpp"
+#include "interval_retry.hpp"
+#include "chemistry_newton_internal.h"
 #include "thermodynamics.h"
 
 
@@ -203,6 +205,37 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
      (mode != 0 && mode != 1 && mode != 2))
     return CHEMISTRY_STATUS_INVALID_ARGUMENT;
 
+  if(mode != 1)
+    return solve_interval(env, duration_s, input, output, mode);
+
+  IntervalReport report;
+  const int diagnostics = output.diagnostics_enabled;
+  const auto status = advance_interval(input, duration_s, CHEMISTRY_MAX_SUBDIVISIONS, report,
+      [&](ChemState &trial, double dt) {
+        if(report.splits) {
+          output = {};
+          output.diagnostics_enabled = diagnostics;
+        }
+        return solve_interval(env, dt, trial, output, mode);
+      });
+  if(status != CHEMISTRY_STATUS_OK) {
+    const double n = env.rho_cgs / PROTONMASS;
+    const double temperature = chemistry_temperature(input.abund, input.gamma, input.utherm_cgs,
+                                                      env.composition.He_number_fraction);
+    fprintf(stderr, "CHEMISTRY_STEP_FAILURE id=%d status=%d dt=%.17g failed_dt=%.17g "
+            "depth=%d splits=%d implicit=%d n=%.17g T_initial=%.17g\n",
+            env.ID, int(status), duration_s, report.duration, report.depth, report.splits,
+            output.evaluation.flag_implicit, n, temperature);
+    chemistry_print_rerun_line(&env, n, temperature, duration_s, &input);
+    fflush(stdout);
+  } else if(report.splits) {
+    fprintf(stderr, "CHEMISTRY_SUBDIVIDED id=%d dt=%.17g splits=%d\n", env.ID, duration_s, report.splits);
+  }
+  return status;
+}
+
+ChemistryStatus chemistry::Driver::solve_interval(const ChemEnvironment &env, double duration_s,
+                                                  ChemState &input, ChemWorkspace &output, int mode) {
   // The host has already resolved composition and charge for this cell.
   const bool integrate = mode == 1;
   const auto *environment = &env;
@@ -310,28 +343,17 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 #endif
       {
         ChemState state_old = *state;
-	int isnan_flag=0;
-
 #ifdef CHEMISTRY_SAHA
-	if(solvers.chemistry == CHEMISTRY_SOLVER_SAHA){
-	  ifunc = SahaSolver{}.solve(*environment, *state, *workspace, dt);
-	  if(ifunc != CHEMISTRY_STATUS_OK)
-	    status = CHEMISTRY_STATUS_NOT_CONVERGED;
-	}else
+        if(solvers.chemistry == CHEMISTRY_SOLVER_SAHA)
+          ifunc = SahaSolver{}.solve(*environment, *state, *workspace, dt);
+        else
 #endif
-	if(solvers.chemistry == CHEMISTRY_SOLVER_IMPLICIT){
-	  ifunc = FixedRateSolver{}.advance(*environment, step, *state, *workspace, dt, {});
-	  if(ifunc != CHEMISTRY_STATUS_OK)
-	    status = CHEMISTRY_STATUS_NOT_CONVERGED;
-	}else
-	  {
-	    ifunc = ExplicitSolver{}.solve(*environment, step, *state, *workspace, dt);
-	    if(ifunc != CHEMISTRY_STATUS_OK){
-	      isnan_flag = 1;
-	      status = CHEMISTRY_STATUS_NOT_CONVERGED;
-	      workspace->diagnostics_enabled = 1;
-	    }
-	  }
+        if(solvers.chemistry == CHEMISTRY_SOLVER_IMPLICIT)
+          ifunc = FixedRateSolver{}.advance(*environment, step, *state, *workspace, dt, {});
+        else
+          ifunc = ExplicitSolver{}.solve(*environment, step, *state, *workspace, dt);
+        if(ifunc != CHEMISTRY_STATUS_OK)
+          return ifunc;
 
 	state->gamma = chemistry_gamma_from_abundances(state->abund, T_gas_in, environment->composition.He_number_fraction);
 
@@ -355,7 +377,7 @@ ChemistryStatus chemistry::Driver::advance(const ChemEnvironment &env, double du
 
 #if defined(CHEMISTRY_HYBRID_IMPLICIT) && defined(CHEMISTRY_ENERGY_IMPLICIT)
 	/************* DEBUGGING... [CHON200417] ************/
-	if(0.1 * state_old.utherm_cgs < fabs(del_U_tot) || isnan_flag){
+	if(0.1 * state_old.utherm_cgs < fabs(del_U_tot)){
 	  solvers.energy = ENERGY_SOLVER_IMPLICIT;
 	  solvers.chemistry = CHEMISTRY_SOLVER_IMPLICIT;
 #ifdef CHEMISTRY_SAHA
@@ -650,14 +672,17 @@ ChemistryStatus chemistry::Driver::advance(const Model &model, const ChemistrySt
   if(status != CHEMISTRY_STATUS_OK) return status;
   status = advance(environment, duration_s, core_state, core_workspace, 1);
 
-  if(status == CHEMISTRY_STATUS_OK) {
-    result->composition_mode = cell->composition_mode;
-    result->composition = chemistry_collect_composition(environment, core_state, N_SP);
-    memcpy(state->abundances, core_state.abund,
-           TGCHEM_NUM_ABUNDANCES * sizeof(*state->abundances));
-    state->specific_thermal_energy_cgs = core_state.utherm_cgs;
-    state->gamma = core_state.gamma;
+  if(status != CHEMISTRY_STATUS_OK) {
+    result->convergence_flag = status == CHEMISTRY_STATUS_NOT_CONVERGED;
+    result->implicit_flag = core_workspace.evaluation.flag_implicit;
+    return status;
   }
+  result->composition_mode = cell->composition_mode;
+  result->composition = chemistry_collect_composition(environment, core_state, N_SP);
+  memcpy(state->abundances, core_state.abund,
+         TGCHEM_NUM_ABUNDANCES * sizeof(*state->abundances));
+  state->specific_thermal_energy_cgs = core_state.utherm_cgs;
+  state->gamma = core_state.gamma;
 
   const double cooling_radiative =
     fabs(core_workspace.evaluation.t_cool_rad);
@@ -666,19 +691,16 @@ ChemistryStatus chemistry::Driver::advance(const Model &model, const ChemistrySt
   result->cooling_time_s = cooling_radiative < cooling_chemical ?
     cooling_radiative : cooling_chemical;
   result->chemistry_time_s = fabs(core_workspace.evaluation.t_chem);
-  result->thermal_energy_change_cgs = status == CHEMISTRY_STATUS_OK ?
-    core_state.utherm_cgs - initial_thermal_energy : 0.0;
+  result->thermal_energy_change_cgs = core_state.utherm_cgs - initial_thermal_energy;
   result->dust_temperature = core_workspace.continuum.dust_temperature;
   result->dust_kappa_planck = core_workspace.continuum.dust_kappa_planck;
   result->continuum_optical_depth = core_workspace.continuum.tau;
   result->continuum_reduction_factor =
     core_workspace.continuum.reduction_factor;
   result->implicit_flag = core_workspace.evaluation.flag_implicit;
-  result->convergence_flag = status == CHEMISTRY_STATUS_NOT_CONVERGED ||
-                             core_workspace.evaluation.flag_convergence;
+  result->convergence_flag = core_workspace.evaluation.flag_convergence;
   result->used_implicit_energy = result->implicit_flag == 1;
   result->used_implicit_chemistry = result->implicit_flag != 0;
-  result->converged = status == CHEMISTRY_STATUS_OK &&
-    result->convergence_flag == 0;
+  result->converged = result->convergence_flag == 0;
   return status;
 }

@@ -54,6 +54,8 @@ extern int *Send_count, *Recv_count, *Send_offset, *Recv_offset;
 double measure_time(void);
 double second(void);
 double timediff(double, double);
+void mock_chemistry_terminate(const char *, ...);
+#define terminate(...) mock_chemistry_terminate(__VA_ARGS__)
 void mpi_printf(const char *, ...);
 size_t FreeBytes(void);
 void *mymalloc(const char *, size_t);

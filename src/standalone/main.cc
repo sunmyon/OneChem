@@ -1629,22 +1629,13 @@ int main(int argc, char **argv){
 		                                      chemistry_input_temperature, dt_in_sec);
 		    if(survey_first_chemistry_failures)
 		      break;
+		    return EXIT_FAILURE;
 		  }
 #ifdef TRACE_1ZONE_CHEM
 		fprintf(stderr, "TRACE after compute: ifunc=%d U=%g gamma=%g Abund=%g %g %g %g %g\n",
 			ifunc, sph_out.Utherm, sph_out.Gamma,
 			sph_out.Abund[sELEC], sph_out.Abund[sHI], sph_out.Abund[sHII], sph_out.Abund[sH2I], sph_out.Abund[sHM]);
 #endif
-		if(ifunc == 1){
-		  sph_in.flag_print = 1;
-
-#ifdef CHEMISTRY_PORTABLE
-		  ifunc = chemistry_adapter.advance(1, &sph_in, &sph_out, dt_in_sec);
-#else
-		  ifunc = compute_abundances_d(1, &sph_in, &sph_out, dt_in_sec);
-#endif
-		}
-
 			SphP[ithis].ThermalEnergy = sph_out.Utherm;
 			SphP[ithis].elec = sph_out.Abund[sELEC];
 			SphP[ithis].HI = sph_out.Abund[sHI];

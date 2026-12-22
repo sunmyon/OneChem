@@ -62,12 +62,7 @@ endif
 ENABLE_LW ?= 0
 CHEMISTRY_WRITE_DIAGNOSTIC_TABLES ?= 0
 CHEMISTRY_UPDATE_CORE_LENGTH ?=
-# Preserve the current portable default (simultaneous); legacy used sequential.
-ifeq ($(USE_CHEMISTRY_PORTABLE),1)
 CHEMISTRY_EXPLICIT_UPDATE ?= SIMULTANEOUS
-else
-CHEMISTRY_EXPLICIT_UPDATE ?= SEQUENTIAL
-endif
 # Intermediate treatment: equilibrium guess on/off, then FULL or REDUCED Newton.
 CHEMISTRY_EQUILIBRIUM_INITIALIZATION ?= 1
 CHEMISTRY_NEWTON_SYSTEM ?= FULL
@@ -95,12 +90,14 @@ OPTIMIZATION ?= -O2
 OPT1 += $(EXTRA_OPT)
 ifeq ($(CHEMISTRY_EXPLICIT_UPDATE),SIMULTANEOUS)
 OPT1 += -DCHEMISTRY_EXPLICIT_SIMULTANEOUS
-else ifeq ($(CHEMISTRY_EXPLICIT_UPDATE),SEQUENTIAL)
-ifeq ($(USE_CHEMISTRY_PORTABLE),1)
-OPT1 += -DCHEMISTRY_EXPLICIT_SEQUENTIAL
-endif
 else
-$(error CHEMISTRY_EXPLICIT_UPDATE must be SEQUENTIAL or SIMULTANEOUS)
+$(error CHEMISTRY_EXPLICIT_UPDATE must be SIMULTANEOUS. SEQUENTIAL was removed because it used inconsistent reaction extents)
+endif
+ifdef CHEMISTRY_MAX_SUBDIVISIONS
+ifeq ($(filter 0 1 2 3 4 5 6 7 8,$(CHEMISTRY_MAX_SUBDIVISIONS)),)
+$(error CHEMISTRY_MAX_SUBDIVISIONS must be an integer from 0 to 8)
+endif
+OPT1 += -DCHEMISTRY_MAX_SUBDIVISIONS=$(CHEMISTRY_MAX_SUBDIVISIONS)
 endif
 ifeq ($(CHEMISTRY_SPECIES_CARBON_OXYGEN),1)
 OPT1 += -DCHEMISTRY_SPECIES_CARBON_OXYGEN
@@ -448,13 +445,14 @@ OBJDIR_OBJS := $(addprefix $(BUILDDIR)/,$(OBJS))
 $(EXEC): $(OBJDIR_OBJS)
 	$(LINKER) $(LINKFLAGS) $(LDFLAGS) $(OBJDIR_OBJS) $(LIBS) -o $(EXEC)
 
-# Rebuild the HD rate producers and checks when switching models in-place.
+# Rebuild model and driver when switching HD rates or retry depth in-place.
 .PHONY: FORCE_HD_MODEL
 $(BUILDDIR)/hd_model: FORCE_HD_MODEL
 	@mkdir -p $(dir $@)
-	@printf '%s\n' '$(filter -DCHEMISTRY_HD_GP1998%,$(OPT1))' | cmp -s - $@ || printf '%s\n' '$(filter -DCHEMISTRY_HD_GP1998%,$(OPT1))' > $@
+	@printf '%s\n' '$(filter -DCHEMISTRY_HD_GP1998% -DCHEMISTRY_MAX_SUBDIVISIONS%,$(OPT1))' | cmp -s - $@ || printf '%s\n' '$(filter -DCHEMISTRY_HD_GP1998% -DCHEMISTRY_MAX_SUBDIVISIONS%,$(OPT1))' > $@
 
 $(BUILDDIR)/src/chemistry/reaction_network/forward_rates.o \
+$(BUILDDIR)/src/chemistry/chemistry_driver.o \
 $(BUILDDIR)/src/chemistry/chemistry_model.o \
 $(BUILDDIR)/src/chemistry/tests/primordial_physics.o: $(BUILDDIR)/hd_model
 
@@ -557,3 +555,9 @@ $(BUILDDIR)/hydrogen_partition: $(BUILDDIR)/src/chemistry/tests/hydrogen_partiti
 
 check-hydrogen-partition: $(BUILDDIR)/hydrogen_partition
 	$<
+
+.PHONY: check-interval-retry
+$(BUILDDIR)/src/chemistry/tests/interval_retry.o: $(BUILDDIR)/hd_model
+check-interval-retry: $(BUILDDIR)/src/chemistry/tests/interval_retry.o
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $< $(LIBS) -o $(BUILDDIR)/interval_retry
+	$(BUILDDIR)/interval_retry

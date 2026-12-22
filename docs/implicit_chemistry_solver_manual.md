@@ -422,7 +422,8 @@ The Makefile options and their principal effects are:
 | `CHEMISTRY_NEWTON_SYSTEM` | `FULL`, `REDUCED` | Solves initialized intermediates in the full Newton system or eliminates equilibrium intermediates algebraically. |
 | `CHEMISTRY_NEWTON_LU_REUSE` | `0`, `1` | Enables the guarded reuse of a reduced Newton factorization. |
 | `CHEMISTRY_EQUILIBRIUM_SPECIES_CONVERGENCE` | `0`, `1` | Includes or excludes initialized equilibrium species from convergence clipping checks. |
-| `CHEMISTRY_EXPLICIT_UPDATE` | `SEQUENTIAL`, `SIMULTANEOUS` | Selects ExplicitSolver update order; default SIMULTANEOUS. Does not select the Newton predictor. |
+| `CHEMISTRY_EXPLICIT_UPDATE` | `SIMULTANEOUS` | Coupled explicit update. SEQUENTIAL is rejected. |
+| `CHEMISTRY_MAX_SUBDIVISIONS` | 0–8 | Maximum bisection depth on non-convergence. Default 0. |
 
 The Makefile translates these options into internal preprocessor definitions.
 Callers should use the Makefile options, not define the internal macros directly.

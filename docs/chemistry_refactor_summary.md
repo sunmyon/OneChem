@@ -82,14 +82,7 @@ explicit 更新、production/destruction、chemical timestep、Jacobian column �
 
 production/destruction と chemical timestep は `ChemReaction` から計算する。forward と inverse の両方を explicit 評価へ含める。
 
-species 更新方法は compile-time option で選択できる。
-
-```text
-EXPLICIT_CHEMISTRY_UPDATE=SEQUENTIAL    # default
-EXPLICIT_CHEMISTRY_UPDATE=SIMULTANEOUS
-```
-
-`SEQUENTIAL` は従来の順序依存更新を維持する。`SIMULTANEOUS` は同じ旧状態から全 species の production/destruction を評価する。収束性と従来挙動を優先し、default は `SEQUENTIAL` のままとした。
+全 species の更新量を共通の初期状態から連立して求める。反応量が species の更新順序に依存する SEQUENTIAL 方式は廃止した。
 
 ## 中間生成物の平衡近似
 

@@ -568,6 +568,8 @@ double chemistry::EnergySolver::evaluate_residual(const EnergyInput &problem, Ch
 #endif
     }
   if(chemistry_status != CHEMISTRY_STATUS_OK) {
+    if(chemistry_status != CHEMISTRY_STATUS_NOT_CONVERGED)
+      work->status = chemistry_status;
     /* A failed chemical trial has no updated chemical energy rate. Never
      * evaluate an energy residual using the copied rate from the old state. */
     *e_new = NAN;
@@ -1433,20 +1435,6 @@ bool ChemConservationSystem::reduce_jacobian(double nH, const double *abundance,
   return 1;
 }
 
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-void chemistry::ExplicitSolver::update_species(enum SPECIES species, double nH, double dt, const double *initial_abundance, double *abundance, const ChemRates *rates)
-{
-  double production;
-  double destruction;
-  (rates->network)->species_production_destruction( species,
-      nH, abundance, rates->forward, rates->inverse, &production,
-      &destruction);
-  abundance[species] = (initial_abundance[species] + production * dt) /
-                       (1.0 + destruction * dt);
-  if(abundance[species] < 0.0)
-    abundance[species] = 0.0;
-}
-#else
 
 /* One linearly implicit Euler step.  All reaction rates and derivatives are
  * evaluated at the same old state, then the coupled species correction is
@@ -1528,7 +1516,6 @@ int chemistry::ExplicitSolver::update_simultaneously(
     step[solver_species[row]] = correction[row];
   return chemistry_explicit_apply_step(nH, abundance, step, rates, &conservation);
 }
-#endif
 
 ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, const ChemStepData &cell_step,
     ChemState &input, ChemWorkspace &output, double dt) const
@@ -1541,75 +1528,26 @@ ChemistryStatus chemistry::ExplicitSolver::solve(const ChemEnvironment &env, con
   const double nH = xh * environment->rho_cgs / PROTONMASS;
   const double temperature = work->thermodynamics.temperature;
   double abund_old[N_SP];
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-  double initial_abundance[N_SP];
-#endif
   double abundance[N_SP];
 
   chemistry::ReactionRateEvaluator(*environment, *state, *work).evaluate(*step);
 
   for(int species = 0; species < N_SP; species++) {
     abund_old[species] = state->abund[species];
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-    initial_abundance[species] = state->abund[species] / xh;
-#endif
     abundance[species] = state->abund[species] / xh;
   }
 
   if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
     return CHEMISTRY_STATUS_NOT_CONVERGED;
 
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-  for(int species = 0; species < N_SP; species++) {
-    if(chemistry_species_is_intermediate_equilibrium(static_cast<SPECIES>(species))) {
-      if(!chemistry_update_intermediate_equilibrium_species(
-              CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
-        return CHEMISTRY_STATUS_NOT_CONVERGED;
-    } else {
-      update_species(
-          static_cast<SPECIES>(species), nH, dt, initial_abundance, abundance, &work->rates);
-    }
-  }
-#else
   if(!update_simultaneously(
          nH, dt, abundance, &work->rates, environment->composition))
     return CHEMISTRY_STATUS_NOT_CONVERGED;
-#endif
 
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-  if(!chemistry_update_intermediate_equilibrium_species(
-         CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
-    return CHEMISTRY_STATUS_NOT_CONVERGED;
-#endif
 
   for(int species = 0; species < N_SP; species++)
     state->abund[species] = abundance[species] * xh;
 
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-  for(int iteration = 0; iteration < 16; iteration++) {
-    double previous_intermediate_equilibrium[sizeof(intermediate_equilibrium_species) / sizeof(intermediate_equilibrium_species[0])];
-    for(size_t i = 0; i < intermediate_equilibrium_species_count; i++)
-      previous_intermediate_equilibrium[i] = state->abund[intermediate_equilibrium_species[i]];
-
-    chemistry_explicit_enforce_constraints(initial_abundance, state->abund, environment->composition);
-    for(int species = 0; species < N_SP; species++)
-      abundance[species] = state->abund[species] / xh;
-    if(!chemistry_update_intermediate_equilibrium_species(CHEM_REACTION_EXPLICIT, nH, abundance, &work->rates))
-      return CHEMISTRY_STATUS_NOT_CONVERGED;
-    for(size_t i = 0; i < intermediate_equilibrium_species_count; i++)
-      state->abund[intermediate_equilibrium_species[i]] = abundance[intermediate_equilibrium_species[i]] * xh;
-
-    double max_change = 0.0;
-    for(size_t i = 0; i < intermediate_equilibrium_species_count; i++) {
-      double value = state->abund[intermediate_equilibrium_species[i]];
-      double change = fabs(value - previous_intermediate_equilibrium[i]) / (fabs(value) + 1.e-80);
-      if(change > max_change)
-        max_change = change;
-    }
-    if(max_change < 1.e-12)
-      break;
-  }
-#endif
 
   double charge_scale = 0.0;
   for(int species = 0; species < N_SP; species++) {

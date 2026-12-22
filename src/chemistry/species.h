@@ -439,6 +439,3 @@ double chemistry_neutral_electron_abundance(const double *abundance);
 double chemistry_element_budget(const ChemElementConservationDefinition *element,
                                 const double *initial_per_h,
                                 ChemistryComposition composition);
-void chemistry_explicit_enforce_constraints(const double *initial_per_h,
-                                            double *abundance,
-                                            ChemistryComposition composition);

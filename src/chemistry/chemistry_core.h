@@ -117,6 +117,7 @@ public:
   static void prepare_cell(const ChemEnvironment &environment, const ChemState &state,
                            double temperature, double duration_s, ChemStepData &step);
 private:
+  static ChemistryStatus solve_interval(const ChemEnvironment &, double, ChemState &, ChemWorkspace &, int);
   static int evolve_high_temperature(const ChemEnvironment &environment, const ChemStepData &step,
       ChemState &state, double &remaining_time_s, ChemWorkspace &workspace);
   static ChemSolverPlan select_solvers(double n_nuclei, double time_cooling,

@@ -160,8 +160,10 @@ int ChemistryStandaloneAdapter::advance(int mode, const chemdata_in *input,
   auto status = chemistry::Driver::import_composition(ChemistryCellEnvironment{}, environment, state);
   if(status == CHEMISTRY_STATUS_OK)
     status = chemistry::Driver{}.advance(environment, dtime, state, workspace, mode);
-  export_state(&state, output);
-  export_workspace(&workspace, output);
+  if(status == CHEMISTRY_STATUS_OK) {
+    export_state(&state, output);
+    export_workspace(&workspace, output);
+  }
 
 #ifdef CHEMISTRY_PROFILE
   profile_end(CHEM_PROFILE_TOTAL, profile_timer);

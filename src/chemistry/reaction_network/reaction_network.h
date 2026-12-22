@@ -71,7 +71,6 @@ public:
 
   void production_destruction(double nH, const double *abund, const double *forward_rates, const double *inverse_rates, double *production, double *destruction) const;
 
-  void species_production_destruction(enum SPECIES species, double nH, const double *abund, const double *forward_rates, const double *inverse_rates, double *production, double *destruction) const;
 
   void species_gross_rhs(enum SPECIES species, unsigned char mode, double nH, const double *abund,
     const double *forward_rates, const double *inverse_rates,

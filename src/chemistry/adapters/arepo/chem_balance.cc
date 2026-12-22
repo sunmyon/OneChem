@@ -31,10 +31,6 @@ extern "C" {
 int Nimplicit  = 0;
 int Nimplicit0 = 0;
 #endif
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-int Ndiv  = 0;
-int Ndiv0 = 0;
-#endif
 #ifdef CHEM_BALANCE
 struct chemcomm_in
 {
@@ -101,10 +97,7 @@ struct chemcomm_out
   double Tdust;
 #endif
 
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-  char flag_imp;
-  char flag_conv;
-#endif
+  ChemistryStatus status;
 }
   *ChemDataResult,
   *ChemDataOut;
@@ -171,7 +164,7 @@ static inline void particle2in_arepo(int i, ChemistryCellEnvironment *cell,
 {
   memset(cell, 0, sizeof(*cell));
   cell->composition_mode = static_cast<ChemistryCompositionMode>(ONECHEM_MODE);
-  cell->diagnostic_id = (int) P[i].ID;
+  cell->diagnostic_id = P[i].ID;
   cell->density_cgs = All.UnitDensity_in_cgs * SphP[i].Density *
                   All.HubbleParam * All.HubbleParam * All.cf_a3inv;
 
@@ -292,22 +285,17 @@ extern "C" void cooling_only(void){
 #ifdef CHEMISTRY_HYBRID_IMPLICIT
   Nimplicit  = 0;
 #endif
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-  Ndiv  = 0;
-#endif
-  int diagnostic_retry_used = 0;
-
   const chemistry::Model *chemistry_context = chemistry_arepo_host_context();
   if(chemistry_context == NULL)
     {
-      mpi_printf("CHEMISTRY: AREPO chemistry context is not initialized.\n");
+      terminate("CHEMISTRY: AREPO chemistry context is not initialized.");
       return;
     }
 
   ChemistryStepContext global_step;
   if(!chemistry_arepo_host_prepare_step(&global_step))
     {
-      mpi_printf("CHEMISTRY: failed to prepare the shared chemistry step.\n");
+      terminate("CHEMISTRY: failed to prepare the shared chemistry step.");
       return;
     }
 
@@ -376,19 +364,12 @@ extern "C" void cooling_only(void){
       ChemistryResult result = {};
       const ChemistryAdvanceOptions options = {CHEMISTRY_MODE_DEFAULT, CHEMISTRY_SOLVER_AUTO};
       ChemWorkspace workspace{};
-      const auto workspace_status = CHEMISTRY_STATUS_OK;
       particle2in_arepo(i, &cell, &state);
-
-      ChemistryStatus ifunc = workspace_status;
-      if(ifunc == CHEMISTRY_STATUS_OK)
-        ifunc = chemistry::Driver{}.advance(*chemistry_context, global_step, workspace,
-                                  cell, duration_s, options, state, result);
-      if(ifunc != CHEMISTRY_STATUS_OK && !diagnostic_retry_used){
-        cell.diagnostics_enabled = 1;
-        ifunc = chemistry::Driver{}.advance(*chemistry_context, global_step, workspace,
-                                  cell, duration_s, options, state, result);
-        diagnostic_retry_used = 1;
-      }
+      const auto status = chemistry::Driver{}.advance(*chemistry_context, global_step, workspace,
+                                                      cell, duration_s, options, state, result);
+      if(status != CHEMISTRY_STATUS_OK)
+        terminate("CHEMISTRY: ID=%llu status=%d dt=%.17g rho=%.17g",
+                  (unsigned long long)P[i].ID, int(status), duration_s, cell.density_cgs);
 
       out2particle_arepo(i, &state, &result);
 
@@ -397,11 +378,6 @@ extern "C" void cooling_only(void){
         Nimplicit++;
 #endif
 
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-      if(result.implicit_flag && ifunc){
-        Ndiv++;
-      }
-#endif
     }
 #else
   chem_balance(chemistry_context, &global_step);
@@ -411,16 +387,8 @@ extern "C" void cooling_only(void){
   int ierr;
   ierr = MPI_Reduce(&Nimplicit, &Nimplicit0, 1, MPI_INT, MPI_SUM, 0, MPI_COMM_WORLD);
 
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-  ierr = MPI_Reduce(&Ndiv, &Ndiv0, 1, MPI_INT, MPI_SUM, 0, MPI_COMM_WORLD);
-#endif
-  if(ThisTask == 0){
+  if(ThisTask == 0)
     printf("chemistries of %d particles are calculated by implicit method.\n",Nimplicit0);
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-    if(Ndiv0)
-      printf("energy-loop of %d particles are not converged\n",Ndiv0);
-#endif
-  }
 #endif
 
   double t1 = second();
@@ -634,7 +602,7 @@ void chem_evaluate(int target,
   ChemistryCellEnvironment cell;
   memset(&cell, 0, sizeof(cell));
   cell.composition_mode = static_cast<ChemistryCompositionMode>(ONECHEM_MODE);
-  cell.diagnostic_id = (int) ChemDataGet[target].ID;
+  cell.diagnostic_id = ChemDataGet[target].ID;
   cell.density_cgs = All.UnitDensity_in_cgs * ChemDataGet[target].Density *
                  All.HubbleParam * All.HubbleParam * All.cf_a3inv;
 
@@ -701,27 +669,17 @@ void chem_evaluate(int target,
   ChemistryResult result = {};
   const ChemistryAdvanceOptions options = {CHEMISTRY_MODE_DEFAULT, CHEMISTRY_SOLVER_AUTO};
   ChemWorkspace workspace{};
-  const auto workspace_status = CHEMISTRY_STATUS_OK;
   const double dtime = ChemDataGet[target].dtime;
-  ChemistryStatus ifunc = workspace_status;
-  if(ifunc == CHEMISTRY_STATUS_OK)
-    ifunc = chemistry::Driver{}.advance(*context, *global_step, workspace,
-                              cell, dtime, options, state, result);
-  if(ifunc != CHEMISTRY_STATUS_OK){
-    cell.diagnostics_enabled = 1;
-    ifunc = chemistry::Driver{}.advance(*context, *global_step, workspace, cell, dtime,
-                              options, state, result);
-  }
-
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
+  auto &out = ChemDataResult[target];
+  out = {};
+  out.status = chemistry::Driver{}.advance(*context, *global_step, workspace, cell, dtime,
+                                           options, state, result);
+  // Return the status in the normal result exchange. Only the owner commits.
+  if(out.status != CHEMISTRY_STATUS_OK)
+    return;
 #ifdef CHEMISTRY_HYBRID_IMPLICIT
-  if(result.implicit_flag){
+  if(result.implicit_flag)
     Nimplicit++;
-  }
-#endif
-  if(result.implicit_flag && ifunc){
-    Ndiv++;
-  }
 #endif
 
   ChemDataResult[target].Utherm_cgs = state.specific_thermal_energy_cgs;
@@ -737,10 +695,6 @@ void chem_evaluate(int target,
   ChemDataResult[target].Tdust = result.dust_temperature;
 #endif
 
-#ifdef CHEMISTRY_ENERGY_IMPLICIT
-  ChemDataResult[target].flag_imp = result.implicit_flag;
-  ChemDataResult[target].flag_conv = result.convergence_flag;
-#endif
 }
 
 
@@ -812,6 +766,9 @@ static inline void particle2in_chem(struct chemcomm_in *in, int i)
 /* --------------------------------------------------------------------------------- */
 static inline void out2particle_chem(struct chemcomm_out *out, int i)
 {
+  if(out->status != CHEMISTRY_STATUS_OK)
+    terminate("CHEMISTRY: ID=%llu status=%d after distributed solve",
+              (unsigned long long)P[i].ID, int(out->status));
   particle_chemistry_state_commit(i, out->Utherm_cgs, out->Abund, out->Gamma);
 #ifndef CHEMISTRY_IMPLICIT
   SphP[i].t_chem = out->t_chem;

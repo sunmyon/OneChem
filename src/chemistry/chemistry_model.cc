@@ -180,11 +180,8 @@ void print_configuration(const ChemistryConfig &config) noexcept {
 #else
   toggle("high-density Saha switch", false);
 #endif
-#ifdef CHEMISTRY_EXPLICIT_SEQUENTIAL
-  entry("explicit update", "sequential");
-#else
   entry("explicit update", "simultaneous");
-#endif
+  number("maximum retry depth", CHEMISTRY_MAX_SUBDIVISIONS);
 #if defined(CHEMISTRY_DIFF_ANALYTIC) && !defined(CHEMISTRY_DIFF_NUMERICAL)
   entry("Newton Jacobian", "analytic (numerical fallback)");
 #else

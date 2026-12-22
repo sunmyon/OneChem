@@ -15,6 +15,9 @@ extern "C" {
 struct global_data_all_processes All;
 
 static int advance_calls;
+static bool fail_solve;
+struct HostStopped {};
+void mock_chemistry_terminate(const char *, ...) { throw HostStopped{}; }
 struct sph_particle_data particle_state;
 struct sph_particle_data *SphP = &particle_state;
 struct particle_data particle;
@@ -85,11 +88,13 @@ ChemistryStatus chemistry::Driver::advance(const Model &model, const ChemistrySt
   assert(state->abundances[sHI] == 0.76);
   assert(state->abundance_count == TGCHEM_NUM_ABUNDANCES);
   memset(result, 0, sizeof(*result));
-  if(advance_calls++ == 0) {
-    assert(!cell->diagnostics_enabled);
+  ++advance_calls;
+  assert(!cell->diagnostics_enabled);
+  if(fail_solve) {
+    result->dust_temperature = 999.;
+    result->cooling_time_s = 999.;
     return CHEMISTRY_STATUS_NOT_CONVERGED;
   }
-  assert(cell->diagnostics_enabled);
   state->specific_thermal_energy_cgs = 21.;
   state->abundances[sHI] = 0.7;
   state->gamma = 1.4;
@@ -165,11 +170,23 @@ int main(void)
   ChemDataResult = &output;
   particle2in_chem(&input, 0);
   assert(chemistry_arepo_host_prepare_step(&step));
-  chem_evaluate(0, chemistry_arepo_host_context(), &step);
-  out2particle_chem(&output, 0);
-#else
-  cooling_only();
 #endif
+  const auto run = [&] {
+#ifdef CHEM_BALANCE
+    chem_evaluate(0, chemistry_arepo_host_context(), &step);
+    out2particle_chem(&output, 0);
+#else
+    cooling_only();
+#endif
+  };
+  fail_solve = true;
+  const auto before = particle_state;
+  bool stopped = false;
+  try { run(); } catch(const HostStopped &) { stopped = true; }
+  assert(stopped && advance_calls == 1);
+  assert(memcmp(&before, &particle_state, sizeof(before)) == 0);
+  fail_solve = false;
+  run();
   assert(advance_calls == 2);
   assert(particle_state.Utherm == 7. && particle_state.Energy == 12.);
   assert(particle_state.Abund[sHI] == 0.7 && particle_state.AbundMass[sHI] == 2.8);

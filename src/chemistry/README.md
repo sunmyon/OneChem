@@ -281,14 +281,35 @@ the previous build: generated dependency files can still name removed .c files.
 
 ## Build options
 
-The standalone Make variable CHEMISTRY_EXPLICIT_UPDATE accepts SIMULTANEOUS
-(default) or SEQUENTIAL and defines CHEMISTRY_EXPLICIT_SIMULTANEOUS or
-CHEMISTRY_EXPLICIT_SEQUENTIAL respectively. Selecting both macros is an error.
-Before this cleanup the Make default said SEQUENTIAL but emitted no matching
-macro, so the C++ solver actually used simultaneous updates. The current default
-preserves that numerical behavior; explicitly requesting SEQUENTIAL now works.
-Hosts compiling the core directly also get simultaneous updates when neither
-macro is defined. This option controls ExplicitSolver, not the Newton predictor.
+ExplicitSolver uses the same initial state for all species and solves one
+coupled linear system. The only supported CHEMISTRY_EXPLICIT_UPDATE setting
+is SIMULTANEOUS. The old SEQUENTIAL setting and its preprocessor aliases
+are rejected because they gave inconsistent reaction extents for HD exchange.
+
+### Failed chemistry steps
+
+By default CHEMISTRY_MAX_SUBDIVISIONS=0. A failed integration returns its
+status with the original cell state intact. The standalone run and AREPO
+stop on failure. In distributed AREPO the owner receives the status in the
+normal exchange before writing particle data. The diagnostic survey still
+stops each failing trajectory and proceeds to the next survey case.
+
+For production runs, set `CHEMISTRY_MAX_SUBDIVISIONS=8` when building
+the standalone executable or in the host build configuration. Values 1–8
+allow that many levels of bisection only after NOT_CONVERGED. At depth 8
+the shortest attempted interval is 1/256 of the host step. The chemistry
+driver retries the failed interval from its initial state and updates the
+second half from the first accepted half. It holds the external environment
+fixed, recomputes cell data for each interval, and commits only after covering
+the full duration. The returned energy change spans the full step. Cooling
+times and dust diagnostics describe the last accepted interval. Internal
+errors and invalid inputs do not trigger bisection. This setting does not
+disable the solver's ordinary timestep selection or nonlinear iterations.
+
+CHEMISTRY_SUBDIVIDED records successful recoveries. CHEMISTRY_STEP_FAILURE
+reports the final status, attempted interval and depth. The accompanying
+CHEMISTRY_RERUN_V1 line records the original integration input. The public
+API returns a status so host applications can handle termination safely.
 
 | Canonical name | Accepted older spelling | Meaning |
 |---|---|---|
@@ -472,7 +493,6 @@ CONSTANT_METALLICITY, CHEM_BALANCE and refinement settings keep their names.
 | `CHEM_DISABLE_CARBON_OXYGEN_CONSERVATION` | `CHEMISTRY_DISABLE_CARBON_OXYGEN_CONSERVATION` |
 | `CHEM_ENERGY_BRACKET_FALLBACK` | `CHEMISTRY_ENERGY_BRACKET_FALLBACK` |
 | `CHEM_EQUILIBRIUM_SPECIES_CONVERGENCE` | `CHEMISTRY_EQUILIBRIUM_SPECIES_CONVERGENCE` |
-| `CHEM_EXPLICIT_SEQUENTIAL` | `CHEMISTRY_EXPLICIT_SEQUENTIAL` |
 | `CHEM_EXPLICIT_SIMULTANEOUS` | `CHEMISTRY_EXPLICIT_SIMULTANEOUS` |
 | `CHEM_FULL_IMPLICIT_EQUILIBRIUM_INITIALIZATION` | `CHEMISTRY_FULL_IMPLICIT_EQUILIBRIUM_INITIALIZATION` |
 | `CHEM_INTERMEDIATE_EQUILIBRIUM` | `CHEMISTRY_INTERMEDIATE_EQUILIBRIUM` |

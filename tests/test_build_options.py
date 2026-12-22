@@ -38,13 +38,23 @@ class BuildOptionsTest(unittest.TestCase):
                        folder + "/src/standalone/main.o"]
                 if mode:
                     cmd.append("EXPLICIT_CHEMISTRY_UPDATE=" + mode)
+                if mode == "SEQUENTIAL":
+                    rejected = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn("SEQUENTIAL was removed", rejected.stderr)
+                    continue
                 flags = subprocess.check_output(cmd, cwd=ROOT, text=True).split()
-                sequential = mode == "SEQUENTIAL"
-                self.assertEqual("-DCHEMISTRY_EXPLICIT_SEQUENTIAL" in flags, sequential)
-                self.assertEqual("-DCHEMISTRY_EXPLICIT_SIMULTANEOUS" in flags, not sequential)
+                self.assertIn("-DCHEMISTRY_EXPLICIT_SIMULTANEOUS", flags)
                 self.assertIn("-DCHEMISTRY_ENERGY_BRACKET_FALLBACK", flags)
                 for obsolete in ["SINK", "SPLIT", "CMB_HEAT_PROPER", "VARIABLE_GAMMA", "CHEMISTRY_SC"]:
                     self.assertNotIn("-D" + obsolete, flags)
+
+    def test_subdivision_depth(self):
+        self.check_physics(["CHEMISTRY_MAX_SUBDIVISIONS == 0"], [])
+        self.check_physics(["CHEMISTRY_MAX_SUBDIVISIONS == 8"], ["-DCHEMISTRY_MAX_SUBDIVISIONS=8"])
+        for value in ("-1", "9"):
+            self.check_physics([], ["-DCHEMISTRY_MAX_SUBDIVISIONS=" + value], success=False)
+        self.check_physics([], ["-DCHEMISTRY_EXPLICIT_SEQUENTIAL"], success=False)
 
     def test_species_alias_layout(self):
         command = ["c++", "-std=c++17", "-x", "c++", "-E", "-P",
@@ -164,7 +174,8 @@ class BuildOptionsTest(unittest.TestCase):
         for old, new in options.CHEMISTRY_OPTION_ALIASES.items():
             value = numeric.get(old, "1")
             with self.subTest(option=old):
-                self.check_physics([new + " == " + value], ["-D" + old + "=" + value])
+                self.check_physics([new + " == " + value], ["-D" + old + "=" + value],
+                                   success=old != "CHEM_EXPLICIT_SEQUENTIAL")
         with tempfile.TemporaryDirectory() as folder:
             config = Path(folder) / "Config.sh"
             config.write_text("ENERGY_IMPLICIT\nCHEM_NEWTON_LU_REUSE\nUPDATE_L_CORE_IN_SOLVER=0\n"
@@ -207,7 +218,7 @@ class BuildOptionsTest(unittest.TestCase):
         result = subprocess.run(command + ["-DCHEMISTRY_EXPLICIT_SEQUENTIAL", "-DCHEMISTRY_EXPLICIT_SIMULTANEOUS"],
                                 text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Choose only one explicit chemistry update method", result.stderr)
+        self.assertIn("SEQUENTIAL was removed", result.stderr)
 
 
 if __name__ == "__main__":

@@ -59,8 +59,7 @@ class ExplicitSolver final {
 public:
   ChemistryStatus solve(const ChemEnvironment &environment, const ChemStepData &step,
             ChemState &state, ChemWorkspace &workspace, double dt) const;
-private:
-  static void update_species(enum SPECIES species, double nH, double dt, const double *initial_abundance, double *abundance, const ChemRates *rates);
+  // Fixed-rate step on abundances per hydrogen nucleus.
   static int update_simultaneously(
     double nH, double dt, double *abundance,
     const ChemRates *rates, ChemistryComposition composition);

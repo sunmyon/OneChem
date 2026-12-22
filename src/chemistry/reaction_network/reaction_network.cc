@@ -688,36 +688,6 @@ void ChemReactionNetwork::production_destruction(double nH, const double *abund,
   }
 }
 
-void ChemReactionNetwork::species_production_destruction(enum SPECIES species, double nH, const double *abund, const double *forward_rates, const double *inverse_rates, double *production, double *destruction) const {
-  const ChemReactionNetwork *network = this;
-  *production = 0.0;
-  *destruction = 0.0;
-
-  const ChemSpeciesReactionIndex *index = &network->species_reaction_index[species];
-  for(size_t affected_index = 0; affected_index < index->num_affected_reactions; affected_index++) {
-    size_t reaction_index = index->affected_reactions[affected_index];
-    const ChemReaction *reaction = &network->reactions[reaction_index];
-    if(!(reaction->modes & CHEM_REACTION_EXPLICIT))
-      continue;
-
-    const ChemReactionTerm *affected_term = NULL;
-    double rate = reaction_coefficient(reaction, forward_rates, inverse_rates);
-    for(int term_index = 0; term_index < reaction->num_terms; term_index++) {
-      const ChemReactionTerm *term = &reaction->terms[term_index];
-      rate *= integer_power(abund[term->species] * nH, term->reactant_order);
-      if(term->species == species)
-        affected_term = term;
-    }
-    rate /= nH;
-
-    if(affected_term->net_change > 0) {
-      *production += affected_term->net_change * rate;
-    } else if(affected_term->net_change < 0 && abund[species] > 0.0) {
-      *destruction += -affected_term->net_change * rate / abund[species];
-    }
-  }
-}
-
 void ChemReactionNetwork::species_gross_rhs(enum SPECIES species, unsigned char mode, double nH, const double *abund,
     const double *forward_rates, const double *inverse_rates,
     double *production, double *loss) const {
